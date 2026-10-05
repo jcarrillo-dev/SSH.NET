@@ -1607,8 +1607,13 @@ namespace Renci.SshNet
                 }
             }
 
-            // Disable messages that are not key exchange related
-            _sshMessageFactory.DisableNonKeyExchangeMessages(_isStrictKex);
+            // Disable messages that are not key exchange related.
+            //
+            // Strict key exchange only requires terminating the connection on any unexpected message during the
+            // initial key exchange; in a key re-exchange the usual rules apply (for example, OpenSSH may send
+            // SSH_MSG_IGNORE between SSH_MSG_KEXINIT and SSH_MSG_NEWKEYS). The sequence numbers are still reset
+            // after every SSH_MSG_NEWKEYS.
+            _sshMessageFactory.DisableNonKeyExchangeMessages(strict: _isStrictKex && _isInitialKex);
 
             _keyExchange = _serviceFactory.CreateKeyExchange(ConnectionInfo.KeyExchangeAlgorithms,
                                                              message.KeyExchangeAlgorithms);
