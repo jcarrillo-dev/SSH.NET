@@ -187,7 +187,8 @@ namespace Renci.SshNet
 
         /// <summary>
         /// Indicates whether server supports strict key exchange.
-        /// <see href="https://github.com/openssh/openssh-portable/blob/master/PROTOCOL"/> 1.10.
+        /// <see href="https://github.com/openssh/openssh-portable/blob/master/PROTOCOL"/> 1.9 and
+        /// <see href="https://datatracker.ietf.org/doc/draft-miller-sshm-strict-kex/"/>.
         /// </summary>
         private bool _isStrictKex;
 

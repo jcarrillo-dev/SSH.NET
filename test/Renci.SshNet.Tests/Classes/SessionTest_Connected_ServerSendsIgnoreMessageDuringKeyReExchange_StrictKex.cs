@@ -13,7 +13,8 @@ namespace Renci.SshNet.Tests.Classes
 {
     /// <summary>
     /// Strict key exchange only applies its "terminate on any unexpected message" rule to the initial key
-    /// exchange (https://github.com/openssh/openssh-portable/blob/master/PROTOCOL, 1.10); OpenSSH sends
+    /// exchange (https://github.com/openssh/openssh-portable/blob/master/PROTOCOL, 1.9, and
+    /// https://datatracker.ietf.org/doc/draft-miller-sshm-strict-kex/); OpenSSH sends
     /// SSH_MSG_IGNORE between SSH_MSG_KEXINIT and SSH_MSG_NEWKEYS in a key re-exchange. The sequence numbers
     /// are still reset after every SSH_MSG_NEWKEYS.
     /// </summary>
