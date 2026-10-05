@@ -980,13 +980,16 @@ namespace Renci.SshNet
                 _session.Disconnected -= Session_Disconnected;
                 _session.ErrorOccured -= Session_ErrorOccurred;
 
-                // But we do own _channel
                 _channel.DataReceived -= Channel_DataReceived;
                 _channel.Closed -= Channel_Closed;
-                _channel.Dispose();
 
                 Monitor.PulseAll(_sync);
             }
+
+            // But we do own _channel. It is disposed outside of the lock: closing the channel waits for the server
+            // to close it, which is processed on the message listener thread, and that thread may first have to
+            // deliver data received before the event handler was removed (Channel_DataReceived takes the lock).
+            _channel.Dispose();
 
             base.Dispose(disposing);
         }

@@ -112,6 +112,35 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestMethod]
+        public void Dispose_DataReceivedWhileChannelIsClosing_ShouldNotDeadlock()
+        {
+            EventHandler<ChannelDataEventArgs> dataReceived = null;
+            _ = _channelSessionMock.SetupAdd(p => p.DataReceived += It.IsAny<EventHandler<ChannelDataEventArgs>>())
+                                   .Callback<EventHandler<ChannelDataEventArgs>>(handler => dataReceived = handler);
+            _ = _channelSessionMock.SetupRemove(p => p.DataReceived -= It.IsAny<EventHandler<ChannelDataEventArgs>>());
+
+            var shellStream = CreateShellStream();
+            Assert.IsNotNull(dataReceived);
+
+            var dataDelivered = false;
+            _ = _channelSessionMock.Setup(p => p.Dispose())
+                                   .Callback(() =>
+                                       {
+                                           // Closing the channel waits for the server to close it, which is processed on the
+                                           // message listener thread. That thread may first have to deliver data that was received
+                                           // before the event handler was removed; it must not block on the stream.
+                                           var messageListener = new Thread(() => dataReceived(_channelSessionMock.Object, new ChannelDataEventArgs(5, new byte[] { 1 })));
+                                           messageListener.Start();
+                                           dataDelivered = messageListener.Join(TimeSpan.FromSeconds(5));
+                                       });
+
+            shellStream.Dispose();
+
+            Assert.IsTrue(dataDelivered, "Data received while closing the channel was not delivered: the stream lock was held.");
+            _channelSessionMock.Verify(p => p.Dispose(), Times.Once);
+        }
+
+        [TestMethod]
         public void Write_AfterDispose_ThrowsObjectDisposedException()
         {
             var shellStream = CreateShellStream();
