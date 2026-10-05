@@ -69,6 +69,19 @@ namespace Renci.SshNet
         /// </remarks>
         private const int LocalChannelDataPacketSize = 1024 * 64;
 
+        /// <summary>
+        /// Holds the maximum time to wait for a send in progress on another thread before sending the
+        /// <c>SSH_MSG_DISCONNECT</c> message.
+        /// </summary>
+        /// <value>
+        /// 1 second.
+        /// </value>
+        /// <remarks>
+        /// A send only takes longer than this when the server does not read from the socket (the socket
+        /// send buffer is full), in which case the disconnect message could not be sent anyway.
+        /// </remarks>
+        private static readonly TimeSpan DisconnectMessageSendLockTimeout = TimeSpan.FromSeconds(1);
+
         internal static readonly string ClientVersionString =
             "SSH-2.0-Renci.SshNet.SshClient." + ThisAssembly.NuGetPackageVersion.Replace('-', '_');
 
@@ -853,7 +866,28 @@ namespace Renci.SshNet
             // the server should respond by closing the socket
             if (IsConnected)
             {
-                TrySendDisconnect(reason, message);
+                // Another thread may be blocked sending a packet, with the write lock held, because the
+                // server stopped reading and the socket send buffer is full. Waiting for that lock without
+                // a timeout would block the disconnect forever, so we give up on sending the disconnect
+                // message after a short while; closing the socket below unblocks that send.
+                if (_socketWriteLock.TryEnter(DisconnectMessageSendLockTimeout))
+                {
+                    try
+                    {
+                        TrySendDisconnect(reason, message);
+                    }
+                    finally
+                    {
+                        _socketWriteLock.Exit();
+                    }
+                }
+                else
+                {
+                    _logger.LogInformation("[{SessionId}] Not sending the disconnect message: another send is blocked.", SessionIdHex);
+
+                    // Mark disconnect message sent anyway, as no other message should be sent from now on
+                    _isDisconnectMessageSent = true;
+                }
             }
 
             // disconnect socket, and dispose it
@@ -1162,24 +1196,31 @@ namespace Renci.SshNet
         /// <exception cref="SshConnectionException">Client is not connected to the server.</exception>
         /// <remarks>
         /// <para>
-        /// The send is performed in a dispose lock to avoid <see cref="NullReferenceException"/>
-        /// and/or <see cref="ObjectDisposedException"/> when sending the packet.
+        /// The send is not performed in the dispose lock: a send blocks for as long as the server does not
+        /// read from the socket, and the socket must still be able to be shut down and disposed from another
+        /// thread (which interrupts the send) in order to disconnect. A socket that is disposed before or
+        /// while sending results in a <see cref="SshConnectionException"/>.
         /// </para>
         /// <para>
-        /// This method is only to be used when the connection is established, as the locking
-        /// overhead is not required while establishing the connection.
+        /// This method is only to be used when the connection is established.
         /// </para>
         /// </remarks>
         private void SendPacket(byte[] packet, int offset, int length)
         {
-            lock (_socketDisposeLock)
-            {
-                if (!_socket.IsConnected())
-                {
-                    throw new SshConnectionException("Client not connected.");
-                }
+            var socket = _socket;
 
-                SocketAbstraction.Send(_socket, packet, offset, length);
+            if (!socket.IsConnected())
+            {
+                throw new SshConnectionException("Client not connected.");
+            }
+
+            try
+            {
+                SocketAbstraction.Send(socket, packet, offset, length);
+            }
+            catch (ObjectDisposedException ex)
+            {
+                throw new SshConnectionException("Client not connected.", ex);
             }
         }
 
