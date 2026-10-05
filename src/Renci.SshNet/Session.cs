@@ -71,7 +71,7 @@ namespace Renci.SshNet
 
         /// <summary>
         /// Holds the maximum time to wait for a send in progress on another thread before sending the
-        /// <c>SSH_MSG_DISCONNECT</c> message.
+        /// <c>SSH_MSG_DISCONNECT</c> message, and the maximum time to wait for that message to be sent.
         /// </summary>
         /// <value>
         /// 1 second.
@@ -80,7 +80,7 @@ namespace Renci.SshNet
         /// A send only takes longer than this when the server does not read from the socket (the socket
         /// send buffer is full), in which case the disconnect message could not be sent anyway.
         /// </remarks>
-        private static readonly TimeSpan DisconnectMessageSendLockTimeout = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan DisconnectMessageSendTimeout = TimeSpan.FromSeconds(1);
 
         internal static readonly string ClientVersionString =
             "SSH-2.0-Renci.SshNet.SshClient." + ThisAssembly.NuGetPackageVersion.Replace('-', '_');
@@ -870,10 +870,13 @@ namespace Renci.SshNet
                 // server stopped reading and the socket send buffer is full. Waiting for that lock without
                 // a timeout would block the disconnect forever, so we give up on sending the disconnect
                 // message after a short while; closing the socket below unblocks that send.
-                if (_socketWriteLock.TryEnter(DisconnectMessageSendLockTimeout))
+                if (_socketWriteLock.TryEnter(DisconnectMessageSendTimeout))
                 {
                     try
                     {
+                        // The socket send buffer may also be full with no send in progress: do not let the send of
+                        // the disconnect message block forever either. The socket is disposed right afterwards.
+                        SetSocketSendTimeout(DisconnectMessageSendTimeout);
                         TrySendDisconnect(reason, message);
                     }
                     finally
@@ -1985,6 +1988,30 @@ namespace Renci.SshNet
             }
 
             return totalRead;
+        }
+
+        /// <summary>
+        /// Sets the send timeout of the socket, if any.
+        /// </summary>
+        /// <param name="timeout">The send timeout.</param>
+        private void SetSocketSendTimeout(TimeSpan timeout)
+        {
+            lock (_socketDisposeLock)
+            {
+                if (_socket is null)
+                {
+                    return;
+                }
+
+                try
+                {
+                    _socket.SendTimeout = (int)timeout.TotalMilliseconds;
+                }
+                catch (SocketException ex)
+                {
+                    _logger.LogInformation(ex, "Failure setting the socket send timeout");
+                }
+            }
         }
 
         /// <summary>
