@@ -14,6 +14,12 @@ namespace Renci.SshNet.Channels
     internal sealed class ChannelSession : ClientChannel, IChannelSession
     {
         /// <summary>
+        /// Synchronizes the state of a pending open of the channel between <see cref="Open"/>, the response of the
+        /// server and <see cref="Dispose(bool)"/>.
+        /// </summary>
+        private readonly Lock _openLock = new Lock();
+
+        /// <summary>
         /// Counts failed channel open attempts.
         /// </summary>
         private int _failedOpenAttempts;
@@ -36,6 +42,27 @@ namespace Renci.SshNet.Channels
         private EventWaitHandle _channelRequestResponse = new ManualResetEvent(initialState: false);
 
         private bool _channelRequestSuccess;
+
+        /// <summary>
+        /// Holds a value indicating whether a SSH_MSG_CHANNEL_OPEN message was sent and the server has not responded yet.
+        /// </summary>
+        private bool _isOpenResponsePending;
+
+        /// <summary>
+        /// Holds a value indicating whether <see cref="Open"/> stopped waiting for the response of the server, for
+        /// example because <see cref="ConnectionInfo.Timeout"/> expired.
+        /// </summary>
+        /// <value>
+        /// <see langword="true"/> when a confirmation that arrives afterwards must close the channel, since nobody
+        /// will use it; otherwise, <see langword="false"/>.
+        /// </value>
+        private bool _isOpenAbandoned;
+
+        /// <summary>
+        /// Holds a value indicating whether <see cref="Dispose(bool)"/> was postponed until the server responds to an
+        /// abandoned open, so that the channel can be closed on the server if the open is confirmed.
+        /// </summary>
+        private bool _isDisposeDeferred;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ChannelSession"/> class.
@@ -75,6 +102,13 @@ namespace Renci.SshNet.Channels
                 }
                 catch (Exception)
                 {
+                    // The server may still confirm the channel open after we stop waiting: the channel would then be
+                    // open on the server without anybody using or closing it, so a late confirmation closes it.
+                    lock (_openLock)
+                    {
+                        _isOpenAbandoned = _isOpenResponsePending;
+                    }
+
                     // avoid leaking session semaphore
                     ReleaseSemaphore();
                     throw;
@@ -95,7 +129,28 @@ namespace Renci.SshNet.Channels
         /// <param name="maximumPacketSize">Maximum size of the packet.</param>
         protected override void OnOpenConfirmation(uint remoteChannelNumber, uint initialWindowSize, uint maximumPacketSize)
         {
+            bool isOpenAbandoned;
+
+            lock (_openLock)
+            {
+                _isOpenResponsePending = false;
+                isOpenAbandoned = _isOpenAbandoned;
+            }
+
             base.OnOpenConfirmation(remoteChannelNumber, initialWindowSize, maximumPacketSize);
+
+            if (isOpenAbandoned)
+            {
+                // Nobody waits for this confirmation anymore: close the channel on the server. This runs on the
+                // message listener thread, which must not wait for the SSH_MSG_CHANNEL_CLOSE of the server.
+                SendCloseMessage();
+                if (!IsConnected)
+                {
+                    CompleteDeferredDispose();
+                }
+
+                return;
+            }
 
             _ = _channelOpenResponseWaitHandle.Set();
         }
@@ -108,8 +163,23 @@ namespace Renci.SshNet.Channels
         /// <param name="language">The language.</param>
         protected override void OnOpenFailure(uint reasonCode, string description, string language)
         {
+            bool isOpenAbandoned;
+
+            lock (_openLock)
+            {
+                _isOpenResponsePending = false;
+                isOpenAbandoned = _isOpenAbandoned;
+            }
+
             _failedOpenAttempts++;
             ReleaseSemaphore();
+
+            if (isOpenAbandoned)
+            {
+                CompleteDeferredDispose();
+                return;
+            }
+
             _ = _channelOpenResponseWaitHandle.Set();
         }
 
@@ -117,6 +187,37 @@ namespace Renci.SshNet.Channels
         {
             base.Close();
             ReleaseSemaphore();
+        }
+
+        /// <summary>
+        /// Called when channel is closed by the server.
+        /// </summary>
+        protected override void OnClose()
+        {
+            base.OnClose();
+
+            CompleteDeferredDispose();
+        }
+
+        /// <summary>
+        /// Called when the session is disconnected.
+        /// </summary>
+        protected override void OnDisconnected()
+        {
+            base.OnDisconnected();
+
+            OnSessionEnded();
+        }
+
+        /// <summary>
+        /// Called when an error occurs in the session.
+        /// </summary>
+        /// <param name="exp">The exception.</param>
+        protected override void OnErrorOccurred(Exception exp)
+        {
+            base.OnErrorOccurred(exp);
+
+            OnSessionEnded();
         }
 
         /// <summary>
@@ -362,6 +463,12 @@ namespace Renci.SshNet.Channels
             if (Interlocked.CompareExchange(ref _sessionSemaphoreObtained, 1, 0) == 0)
             {
                 SessionSemaphore.Wait();
+
+                lock (_openLock)
+                {
+                    _isOpenResponsePending = true;
+                }
+
                 SendMessage(new ChannelOpenMessage(LocalChannelNumber,
                                                    LocalWindowSize,
                                                    LocalPacketSize,
@@ -375,6 +482,21 @@ namespace Renci.SshNet.Channels
         /// <param name="disposing"><see langword="true"/> to release both managed and unmanaged resources; <see langword="false"/> to release only unmanaged resources.</param>
         protected override void Dispose(bool disposing)
         {
+            if (disposing)
+            {
+                lock (_openLock)
+                {
+                    // The server has not responded yet to an open that we stopped waiting for: keep listening for its
+                    // response, to close the channel on the server if it confirms the open. The channel is disposed
+                    // when the server closes it, rejects the open or the session ends.
+                    if (_isOpenAbandoned && _isOpenResponsePending && IsConnected)
+                    {
+                        _isDisposeDeferred = true;
+                        return;
+                    }
+                }
+            }
+
             base.Dispose(disposing);
 
             if (disposing)
@@ -393,6 +515,38 @@ namespace Renci.SshNet.Channels
                     channelRequestResponse.Dispose();
                 }
             }
+        }
+
+        /// <summary>
+        /// Completes a <see cref="Dispose(bool)"/> that was postponed until the server responds to an abandoned open.
+        /// </summary>
+        private void CompleteDeferredDispose()
+        {
+            lock (_openLock)
+            {
+                if (!_isDisposeDeferred)
+                {
+                    return;
+                }
+
+                _isDisposeDeferred = false;
+            }
+
+            Dispose(disposing: true);
+        }
+
+        /// <summary>
+        /// Stops waiting for the response to an abandoned open when the session ends, as the server can no longer
+        /// respond.
+        /// </summary>
+        private void OnSessionEnded()
+        {
+            lock (_openLock)
+            {
+                _isOpenResponsePending = false;
+            }
+
+            CompleteDeferredDispose();
         }
 
         /// <summary>
