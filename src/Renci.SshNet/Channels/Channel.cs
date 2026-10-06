@@ -341,6 +341,7 @@ namespace Renci.SshNet.Channels
         /// <param name="data">An array of <see cref="byte"/> containing the payload to send.</param>
         /// <param name="offset">The zero-based offset in <paramref name="data"/> at which to begin taking data from.</param>
         /// <param name="size">The number of bytes of <paramref name="data"/> to send.</param>
+        /// <exception cref="InvalidOperationException">The channel was closed before all the data was sent.</exception>
         /// <remarks>
         /// <para>
         /// When the size of the data to send exceeds the maximum packet size or the remote window
@@ -371,7 +372,18 @@ namespace Renci.SshNet.Channels
                                                                     data,
                                                                     offset,
                                                                     sizeOfCurrentMessage);
-                    _session.SendMessage(channelDataMessage);
+
+                    lock (_sendMessageLock)
+                    {
+                        // The channel may have been closed while sending the previous messages or waiting for
+                        // the remote window: no data may be sent after SSH_MSG_CHANNEL_CLOSE.
+                        if (!IsOpen || _closeMessageSent)
+                        {
+                            throw CreateChannelClosedException();
+                        }
+
+                        _session.SendMessage(channelDataMessage);
+                    }
 
                     totalBytesToSend -= sizeOfCurrentMessage;
                     offset += sizeOfCurrentMessage;
