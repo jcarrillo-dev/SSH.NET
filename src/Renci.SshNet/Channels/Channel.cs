@@ -512,7 +512,7 @@ namespace Renci.SshNet.Channels
         {
             lock (_sendMessageLock)
             {
-                if (!TrySendMessage(new ChannelCloseMessage(RemoteChannelNumber)))
+                if (_closeMessageSent || !TrySendMessage(new ChannelCloseMessage(RemoteChannelNumber)))
                 {
                     return false;
                 }
@@ -523,6 +523,22 @@ namespace Renci.SshNet.Channels
             // No data is sent after SSH_MSG_CHANNEL_CLOSE.
             SignalServerWindowAdjustWaiters();
             return true;
+        }
+
+        /// <summary>
+        /// Sends a SSH_MSG_CHANNEL_CLOSE message to the server when the channel is open and the session is connected,
+        /// without waiting for the server to close the channel.
+        /// </summary>
+        /// <remarks>
+        /// Unlike <see cref="Close"/>, this can be invoked on the message listener thread, which processes the
+        /// SSH_MSG_CHANNEL_CLOSE message of the server. The channel is closed when that message is received.
+        /// </remarks>
+        protected void SendCloseMessage()
+        {
+            if (IsOpen && IsConnected)
+            {
+                _ = TrySendCloseMessage();
+            }
         }
 
         /// <summary>
