@@ -11,6 +11,7 @@ using Moq;
 
 using Renci.SshNet.Channels;
 using Renci.SshNet.Common;
+using Renci.SshNet.Messages.Transport;
 using Renci.SshNet.Tests.Common;
 
 namespace Renci.SshNet.Tests.Classes
@@ -176,6 +177,31 @@ namespace Renci.SshNet.Tests.Classes
             shellStream.ChangeWindowSize(80, 25, 0, 1);
 
             _channelSessionMock.Verify(v => v.SendWindowChangeRequest(80, 25, 0, 1), Times.Once());
+        }
+
+        [TestMethod]
+        public void Read_SessionErrorOccurred_ShouldReturnZero()
+        {
+            // When the connection is lost, the session raises ErrorOccured but not Disconnected, and the server
+            // cannot close the channel anymore: a blocked read must not wait for data that will never arrive.
+            var shellStream = CreateShellStream();
+            var errors = new List<ExceptionEventArgs>();
+            shellStream.ErrorOccurred += (sender, e) => errors.Add(e);
+            _channelSessionMock.Setup(p => p.Dispose());
+
+            var read = new Thread(() => _ = shellStream.Read(new byte[16], 0, 16)) { IsBackground = true };
+            read.Start();
+            Thread.Sleep(100);
+
+            var connectionLost = new SshConnectionException("An established connection was aborted by the server.", DisconnectReason.ConnectionLost);
+            _sessionMock.Raise(p => p.ErrorOccured += null, new ExceptionEventArgs(connectionLost));
+
+            Assert.IsTrue(read.Join(TimeSpan.FromSeconds(5)), "Read did not return after the session error.");
+            Assert.AreEqual(0, shellStream.Read(new byte[16], 0, 16));
+            Assert.HasCount(1, errors);
+            Assert.AreSame(connectionLost, errors[0].Exception);
+            Assert.IsFalse(shellStream.CanWrite);
+            _channelSessionMock.Verify(p => p.Dispose(), Times.Once);
         }
 
         private ShellStream CreateShellStream()

@@ -997,6 +997,11 @@ namespace Renci.SshNet
         private void Session_ErrorOccurred(object? sender, ExceptionEventArgs e)
         {
             ErrorOccurred?.Invoke(this, e);
+
+            // The session raises ErrorOccured when its message listener stops, for example when the connection
+            // is lost, and in that case it does not raise Disconnected: no more data will be received and the
+            // server cannot close the channel anymore, so close the stream to end blocked reads.
+            Dispose();
         }
 
         private void Session_Disconnected(object? sender, EventArgs e)
