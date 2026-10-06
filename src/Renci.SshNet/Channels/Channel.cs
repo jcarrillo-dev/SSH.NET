@@ -275,6 +275,19 @@ namespace Renci.SshNet.Channels
         public event EventHandler<ChannelEventArgs> RequestFailed;
 
         /// <summary>
+        /// Gets a value indicating whether the SSH_MSG_CHANNEL_CLOSE message was sent to the server, and the server has
+        /// not sent its own SSH_MSG_CHANNEL_CLOSE message yet.
+        /// </summary>
+        /// <value>
+        /// <see langword="true"/> when the server may still be using the channel, for example after the wait for its
+        /// SSH_MSG_CHANNEL_CLOSE message timed out; otherwise, <see langword="false"/>.
+        /// </value>
+        protected bool IsWaitingForServerClose
+        {
+            get { return _closeMessageSent && !_closeMessageReceived; }
+        }
+
+        /// <summary>
         /// Gets a value indicating whether the session is connected.
         /// </summary>
         /// <value>

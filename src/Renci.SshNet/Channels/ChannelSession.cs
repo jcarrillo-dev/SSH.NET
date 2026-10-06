@@ -60,9 +60,16 @@ namespace Renci.SshNet.Channels
 
         /// <summary>
         /// Holds a value indicating whether <see cref="Dispose(bool)"/> was postponed until the server responds to an
-        /// abandoned open, so that the channel can be closed on the server if the open is confirmed.
+        /// abandoned open, so that the channel can be closed on the server if the open is confirmed, or until the
+        /// server closes a channel whose close we stopped waiting for.
         /// </summary>
         private bool _isDisposeDeferred;
+
+        /// <summary>
+        /// Holds a value indicating whether the session was disconnected or failed, after which the server can no
+        /// longer respond.
+        /// </summary>
+        private bool _isSessionEnded;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ChannelSession"/> class.
@@ -186,7 +193,14 @@ namespace Renci.SshNet.Channels
         protected override void Close()
         {
             base.Close();
-            ReleaseSemaphore();
+
+            // The server counts the channel towards its sessions until it sends its SSH_MSG_CHANNEL_CLOSE: when the
+            // wait for that message timed out, keep the session semaphore until the message arrives (and closes the
+            // channel again) or the session ends.
+            if (!IsWaitingForServerClose || !IsConnected)
+            {
+                ReleaseSemaphore();
+            }
         }
 
         /// <summary>
@@ -489,7 +503,22 @@ namespace Renci.SshNet.Channels
                     // The server has not responded yet to an open that we stopped waiting for: keep listening for its
                     // response, to close the channel on the server if it confirms the open. The channel is disposed
                     // when the server closes it, rejects the open or the session ends.
-                    if (_isOpenAbandoned && _isOpenResponsePending && IsConnected)
+                    if (_isOpenAbandoned && _isOpenResponsePending && !_isSessionEnded && IsConnected)
+                    {
+                        _isDisposeDeferred = true;
+                        return;
+                    }
+                }
+
+                // Close the channel before disposing it, to know whether the server closed it in time.
+                Close();
+
+                lock (_openLock)
+                {
+                    // The wait for the SSH_MSG_CHANNEL_CLOSE of the server timed out: keep listening for it, to
+                    // release the session semaphore when the server actually closes the channel. The channel is
+                    // disposed when that message arrives or the session ends.
+                    if (IsWaitingForServerClose && !_isSessionEnded && IsConnected)
                     {
                         _isDisposeDeferred = true;
                         return;
@@ -518,7 +547,8 @@ namespace Renci.SshNet.Channels
         }
 
         /// <summary>
-        /// Completes a <see cref="Dispose(bool)"/> that was postponed until the server responds to an abandoned open.
+        /// Completes a <see cref="Dispose(bool)"/> that was postponed until the server responds to an abandoned open
+        /// or closes the channel.
         /// </summary>
         private void CompleteDeferredDispose()
         {
@@ -536,14 +566,20 @@ namespace Renci.SshNet.Channels
         }
 
         /// <summary>
-        /// Stops waiting for the response to an abandoned open when the session ends, as the server can no longer
-        /// respond.
+        /// Stops waiting for the response to an abandoned open, or for the server to close the channel, when the
+        /// session ends, as the server can no longer respond.
         /// </summary>
         private void OnSessionEnded()
         {
             lock (_openLock)
             {
                 _isOpenResponsePending = false;
+                _isSessionEnded = true;
+            }
+
+            if (IsWaitingForServerClose)
+            {
+                ReleaseSemaphore();
             }
 
             CompleteDeferredDispose();
