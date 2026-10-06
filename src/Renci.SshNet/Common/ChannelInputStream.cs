@@ -130,7 +130,15 @@ namespace Renci.SshNet.Common
                 // Closing the InputStream requires sending EOF.
                 if (disposing && _totalPosition > 0 && _channel?.IsOpen == true)
                 {
-                    _channel.SendEof();
+                    try
+                    {
+                        _channel.SendEof();
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // The channel was closed by another thread after the IsOpen check, and SSH_MSG_CHANNEL_EOF
+                        // may no longer be sent: there is no input left to end.
+                    }
                 }
             }
 

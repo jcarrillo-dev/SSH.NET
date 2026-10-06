@@ -17,6 +17,26 @@ namespace Renci.SshNet.Channels
     {
         private readonly Lock _serverWindowSizeLock = new Lock();
         private readonly Lock _messagingLock = new Lock();
+
+        /// <summary>
+        /// Serializes sending a message for the channel with sending the SSH_MSG_CHANNEL_CLOSE message, so that
+        /// no message is sent for the channel after SSH_MSG_CHANNEL_CLOSE.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// This lock is only held while a message is being sent, never while waiting for a response of the server,
+        /// and the message listener thread takes it to adjust the window or to reply to a channel request.
+        /// </para>
+        /// <para>
+        /// Sending a message may still wait while the lock is held. <see cref="ISession.SendMessage(Message)"/> waits for
+        /// a key re-exchange to complete; this does not block the message listener thread, which completes the key
+        /// exchange: it processes the key exchange messages of the server, which sends no channel message until the key
+        /// exchange is complete (RFC 4253, section 7.1), so the listener does not take this lock in the meantime.
+        /// Sending also waits for the socket when the server does not read; the listener thread may then wait for this
+        /// lock, as it already waits for the socket write lock of the session.
+        /// </para>
+        /// </remarks>
+        private readonly Lock _sendMessageLock = new Lock();
         private readonly Lock _sendDataLock = new Lock();
         private readonly uint _initialWindowSize;
         private readonly ISession _session;
@@ -478,18 +498,43 @@ namespace Renci.SshNet.Channels
         }
 
         /// <summary>
+        /// Sends a SSH_MSG_CHANNEL_CLOSE message to the server, after which no other message is sent for the channel.
+        /// </summary>
+        /// <returns>
+        /// <see langword="true"/> if the message was sent to the server; otherwise, <see langword="false"/>.
+        /// </returns>
+        private bool TrySendCloseMessage()
+        {
+            lock (_sendMessageLock)
+            {
+                if (!TrySendMessage(new ChannelCloseMessage(RemoteChannelNumber)))
+                {
+                    return false;
+                }
+
+                _closeMessageSent = true;
+                return true;
+            }
+        }
+
+        /// <summary>
         /// Sends SSH message to the server.
         /// </summary>
         /// <param name="message">The message.</param>
         protected void SendMessage(Message message)
         {
-            // Send channel messages only while channel is open
-            if (!IsOpen)
+            lock (_sendMessageLock)
             {
-                return;
-            }
+                // Send channel messages only while channel is open, and never after SSH_MSG_CHANNEL_CLOSE:
+                // the server may already have released the channel, and treats a message for an unknown
+                // channel as a protocol error.
+                if (!IsOpen || _closeMessageSent)
+                {
+                    return;
+                }
 
-            _session.SendMessage(message);
+                _session.SendMessage(message);
+            }
         }
 
         /// <summary>
@@ -505,7 +550,16 @@ namespace Renci.SshNet.Channels
 
             lock (_messagingLock)
             {
-                _session.SendMessage(new ChannelEofMessage(RemoteChannelNumber));
+                lock (_sendMessageLock)
+                {
+                    if (_closeMessageSent)
+                    {
+                        throw CreateChannelClosedException();
+                    }
+
+                    _session.SendMessage(new ChannelEofMessage(RemoteChannelNumber));
+                }
+
                 _eofMessageSent = true;
             }
         }
@@ -539,7 +593,7 @@ namespace Renci.SshNet.Channels
                 // * remote party has not already sent a SSH_MSG_CHANNEL_CLOSE message
                 // * the channel is open
                 // * the session is connected
-                if (!_eofMessageSent && !_closeMessageReceived && !_eofMessageReceived && IsOpen && IsConnected)
+                if (!_eofMessageSent && !_closeMessageSent && !_closeMessageReceived && !_eofMessageReceived && IsOpen && IsConnected)
                 {
                     if (TrySendMessage(new ChannelEofMessage(RemoteChannelNumber)))
                     {
@@ -551,10 +605,8 @@ namespace Renci.SshNet.Channels
                 // and the channel is open and the session is connected
                 if (!_closeMessageSent && IsOpen && IsConnected)
                 {
-                    if (TrySendMessage(new ChannelCloseMessage(RemoteChannelNumber)))
+                    if (TrySendCloseMessage())
                     {
-                        _closeMessageSent = true;
-
                         // only wait for the channel to be closed by the server if we didn't send a
                         // SSH_MSG_CHANNEL_CLOSE as response to a SSH_MSG_CHANNEL_CLOSE sent by the
                         // server
