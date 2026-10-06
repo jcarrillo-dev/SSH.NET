@@ -435,6 +435,9 @@ namespace Renci.SshNet.Channels
         {
             _closeMessageReceived = true;
 
+            // The server does not adjust the window of a closed channel.
+            SignalServerWindowAdjustWaiters();
+
             // Signal that SSH_MSG_CHANNEL_CLOSE message was received from server.
             // We need to signal this before invoking Close() as it may very well
             // be blocked waiting for this signal.
@@ -515,7 +518,22 @@ namespace Renci.SshNet.Channels
                 }
 
                 _closeMessageSent = true;
-                return true;
+            }
+
+            // No data is sent after SSH_MSG_CHANNEL_CLOSE.
+            SignalServerWindowAdjustWaiters();
+            return true;
+        }
+
+        /// <summary>
+        /// Wakes up the threads that wait for the server to adjust the window, so that they stop waiting if the
+        /// channel is closed.
+        /// </summary>
+        private void SignalServerWindowAdjustWaiters()
+        {
+            lock (_serverWindowSizeLock)
+            {
+                _ = _channelServerWindowAdjustWaitHandle?.Set();
             }
         }
 
@@ -625,6 +643,7 @@ namespace Renci.SshNet.Channels
                     // mark sure the channel is marked closed before we raise the Closed event
                     // this also ensures don't raise the Closed event more than once
                     IsOpen = false;
+                    SignalServerWindowAdjustWaiters();
 
                     if (_closeMessageReceived)
                     {
@@ -646,6 +665,7 @@ namespace Renci.SshNet.Channels
         private void Session_Disconnected(object sender, EventArgs e)
         {
             IsOpen = false;
+            SignalServerWindowAdjustWaiters();
 
             try
             {
@@ -846,13 +866,24 @@ namespace Renci.SshNet.Channels
 
             do
             {
+                EventWaitHandle channelServerWindowAdjustWaitHandle;
+
                 lock (_serverWindowSizeLock)
                 {
                     var serverWindowSize = RemoteWindowSize;
                     if (serverWindowSize == 0U && dataLength > 0)
                     {
+                        // The server does not adjust the window of a closed channel: do not wait for it. Whoever
+                        // closes the channel sets the wait handle under this lock after marking the channel closed,
+                        // so the signal cannot be lost between this check and the wait.
+                        channelServerWindowAdjustWaitHandle = _channelServerWindowAdjustWaitHandle;
+                        if (channelServerWindowAdjustWaitHandle is null || !IsOpen || _closeMessageSent || _closeMessageReceived)
+                        {
+                            throw CreateChannelClosedException();
+                        }
+
                         // Allow us to be signalled when remote window size is adjusted
-                        _ = _channelServerWindowAdjustWaitHandle.Reset();
+                        _ = channelServerWindowAdjustWaitHandle.Reset();
                     }
                     else
                     {
@@ -862,8 +893,8 @@ namespace Renci.SshNet.Channels
                     }
                 }
 
-                // Wait for remote window size to change
-                WaitOnHandle(_channelServerWindowAdjustWaitHandle);
+                // Wait for remote window size to change, or for the channel to be closed
+                WaitOnHandle(channelServerWindowAdjustWaitHandle);
             }
             while (true);
         }
