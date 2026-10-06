@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Globalization;
 using System.Text;
+using System.Threading;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -48,7 +49,7 @@ namespace Renci.SshNet.Tests.Classes
 
             var seq = new MockSequence();
             _sessionMock.InSequence(seq).Setup(p => p.CreateChannelSession()).Returns(_channelSessionAMock.Object);
-            _channelSessionAMock.InSequence(seq).Setup(p => p.Open());
+            _channelSessionAMock.InSequence(seq).Setup(p => p.Open(It.IsAny<CancellationToken>()));
             _channelSessionAMock.InSequence(seq).Setup(p => p.SendExecRequest(_commandText))
                 .Returns(true)
                 .Raises(c => c.Closed += null, new ChannelEventArgs(5));
@@ -59,7 +60,7 @@ namespace Renci.SshNet.Tests.Classes
             _sshCommand.EndExecute(_asyncResultA);
 
             _sessionMock.InSequence(seq).Setup(p => p.CreateChannelSession()).Returns(_channelSessionBMock.Object);
-            _channelSessionBMock.InSequence(seq).Setup(p => p.Open());
+            _channelSessionBMock.InSequence(seq).Setup(p => p.Open(It.IsAny<CancellationToken>()));
             _channelSessionBMock.InSequence(seq).Setup(p => p.SendExecRequest(_commandText)).Returns(true);
         }
 

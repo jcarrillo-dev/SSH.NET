@@ -286,20 +286,30 @@ namespace Renci.SshNet
             _tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
             _userToken = cancellationToken;
 
-            _channel.DataReceived += Channel_DataReceived;
-            _channel.ExtendedDataReceived += Channel_ExtendedDataReceived;
-            _channel.RequestReceived += Channel_RequestReceived;
-            _channel.Closed += Channel_Closed;
-            _channel.Open();
-
-            _ = _channel.SendExecRequest(CommandText);
-
             if (CommandTimeout != Timeout.InfiniteTimeSpan)
             {
                 _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 _cts.CancelAfter(CommandTimeout);
                 cancellationToken = _cts.Token;
             }
+
+            _channel.DataReceived += Channel_DataReceived;
+            _channel.ExtendedDataReceived += Channel_ExtendedDataReceived;
+            _channel.RequestReceived += Channel_RequestReceived;
+            _channel.Closed += Channel_Closed;
+
+            try
+            {
+                // Opening the channel may wait for a session channel to become available: stop waiting when the
+                // command is canceled or times out.
+                _channel.Open(cancellationToken);
+            }
+            catch (OperationCanceledException) when (!_userToken.IsCancellationRequested)
+            {
+                throw new SshOperationTimeoutException($"Command '{CommandText}' timed out. ({nameof(CommandTimeout)}: {CommandTimeout}).");
+            }
+
+            _ = _channel.SendExecRequest(CommandText);
 
             if (cancellationToken.CanBeCanceled)
             {

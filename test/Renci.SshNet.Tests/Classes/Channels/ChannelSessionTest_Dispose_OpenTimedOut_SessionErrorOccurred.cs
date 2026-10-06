@@ -12,7 +12,7 @@ using Renci.SshNet.Messages.Connection;
 namespace Renci.SshNet.Tests.Classes.Channels
 {
     /// <summary>
-    /// The session fails while the server has not responded to an open that <see cref="ChannelSession.Open"/> stopped
+    /// The session fails while the server has not responded to an open that <see cref="ChannelSession.Open()"/> stopped
     /// waiting for, and the channel was disposed: the server can no longer respond, so the disposal completes.
     /// </summary>
     [TestClass]

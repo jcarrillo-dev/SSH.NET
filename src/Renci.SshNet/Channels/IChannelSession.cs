@@ -1,4 +1,6 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Threading;
 
 using Renci.SshNet.Common;
 
@@ -12,7 +14,16 @@ namespace Renci.SshNet.Channels
         /// <summary>
         /// Opens the channel.
         /// </summary>
+        /// <exception cref="SshOperationTimeoutException">No session channel became available, or the server did not respond, within <see cref="ConnectionInfo.Timeout"/>.</exception>
         void Open();
+
+        /// <summary>
+        /// Opens the channel.
+        /// </summary>
+        /// <param name="cancellationToken">The token to stop waiting for a session channel to become available.</param>
+        /// <exception cref="SshOperationTimeoutException">No session channel became available, or the server did not respond, within <see cref="ConnectionInfo.Timeout"/>.</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled while waiting for a session channel to become available.</exception>
+        void Open(CancellationToken cancellationToken);
 
         /// <summary>
         /// Sends the pseudo terminal request.

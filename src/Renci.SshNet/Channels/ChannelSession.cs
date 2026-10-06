@@ -14,8 +14,8 @@ namespace Renci.SshNet.Channels
     internal sealed class ChannelSession : ClientChannel, IChannelSession
     {
         /// <summary>
-        /// Synchronizes the state of a pending open of the channel between <see cref="Open"/>, the response of the
-        /// server and <see cref="Dispose(bool)"/>.
+        /// Synchronizes the state of a pending open of the channel between <see cref="Open(CancellationToken)"/>, the
+        /// response of the server and <see cref="Dispose(bool)"/>.
         /// </summary>
         private readonly Lock _openLock = new Lock();
 
@@ -49,8 +49,8 @@ namespace Renci.SshNet.Channels
         private bool _isOpenResponsePending;
 
         /// <summary>
-        /// Holds a value indicating whether <see cref="Open"/> stopped waiting for the response of the server, for
-        /// example because <see cref="ConnectionInfo.Timeout"/> expired.
+        /// Holds a value indicating whether <see cref="Open(CancellationToken)"/> stopped waiting for the response of the
+        /// server, for example because <see cref="ConnectionInfo.Timeout"/> expired.
         /// </summary>
         /// <value>
         /// <see langword="true"/> when a confirmation that arrives afterwards must close the channel, since nobody
@@ -60,9 +60,16 @@ namespace Renci.SshNet.Channels
 
         /// <summary>
         /// Holds a value indicating whether <see cref="Dispose(bool)"/> was postponed until the server responds to an
-        /// abandoned open, so that the channel can be closed on the server if the open is confirmed.
+        /// abandoned open, so that the channel can be closed on the server if the open is confirmed, or until the
+        /// server closes a channel whose close we stopped waiting for.
         /// </summary>
         private bool _isDisposeDeferred;
+
+        /// <summary>
+        /// Holds a value indicating whether the session was disconnected or failed, after which the server can no
+        /// longer respond.
+        /// </summary>
+        private bool _isSessionEnded;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ChannelSession"/> class.
@@ -90,12 +97,24 @@ namespace Renci.SshNet.Channels
         /// <summary>
         /// Opens the channel.
         /// </summary>
+        /// <exception cref="SshOperationTimeoutException">No session channel became available, or the server did not respond, within <see cref="ConnectionInfo.Timeout"/>.</exception>
         public void Open()
+        {
+            Open(CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Opens the channel.
+        /// </summary>
+        /// <param name="cancellationToken">The token to stop waiting for a session channel to become available.</param>
+        /// <exception cref="SshOperationTimeoutException">No session channel became available, or the server did not respond, within <see cref="ConnectionInfo.Timeout"/>.</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled while waiting for a session channel to become available.</exception>
+        public void Open(CancellationToken cancellationToken)
         {
             // Try to open channel several times
             while (!IsOpen && _failedOpenAttempts < ConnectionInfo.RetryAttempts)
             {
-                SendChannelOpenMessage();
+                SendChannelOpenMessage(cancellationToken);
                 try
                 {
                     WaitOnHandle(_channelOpenResponseWaitHandle);
@@ -186,7 +205,14 @@ namespace Renci.SshNet.Channels
         protected override void Close()
         {
             base.Close();
-            ReleaseSemaphore();
+
+            // The server counts the channel towards its sessions until it sends its SSH_MSG_CHANNEL_CLOSE: when the
+            // wait for that message timed out, keep the session semaphore until the message arrives (and closes the
+            // channel again) or the session ends.
+            if (!IsWaitingForServerClose || !IsConnected)
+            {
+                ReleaseSemaphore();
+            }
         }
 
         /// <summary>
@@ -427,7 +453,8 @@ namespace Renci.SshNet.Channels
         /// <para>
         /// When a session semaphore for this instance has not yet been obtained by this or any other thread,
         /// the thread will block until such a semaphore is available and send a <see cref="ChannelOpenMessage"/>
-        /// to the remote host.
+        /// to the remote host. It waits up to <see cref="ConnectionInfo.Timeout"/>, and until
+        /// <paramref name="cancellationToken"/> is canceled.
         /// </para>
         /// <para>
         /// Note that the session semaphore is released in any of the following cases:
@@ -442,7 +469,11 @@ namespace Renci.SshNet.Channels
         ///     <description>The remote host closes the channel.</description>
         ///   </item>
         ///   <item>
-        ///     <description>The <see cref="ChannelSession"/> is disposed.</description>
+        ///     <description>
+        ///     The <see cref="ChannelSession"/> is disposed; when the remote host does not close the channel within
+        ///     the configured <see cref="ConnectionInfo.ChannelCloseTimeout"/>, the semaphore is released when it does,
+        ///     or when the session ends.
+        ///     </description>
         ///   </item>
         ///   <item>
         ///     <description>A socket error occurs sending a message to the remote host.</description>
@@ -456,13 +487,13 @@ namespace Renci.SshNet.Channels
         /// confirmed or rejected attempt to open the channel.
         /// </para>
         /// </remarks>
-        private void SendChannelOpenMessage()
+        private void SendChannelOpenMessage(CancellationToken cancellationToken)
         {
             // do not allow the ChannelOpenMessage to be sent again until we've
             // had a response on the previous attempt for the current channel
             if (Interlocked.CompareExchange(ref _sessionSemaphoreObtained, 1, 0) == 0)
             {
-                SessionSemaphore.Wait();
+                WaitForSessionSemaphore(cancellationToken);
 
                 lock (_openLock)
                 {
@@ -473,6 +504,46 @@ namespace Renci.SshNet.Channels
                                                    LocalWindowSize,
                                                    LocalPacketSize,
                                                    new SessionChannelOpenInfo()));
+            }
+        }
+
+        /// <summary>
+        /// Waits for a session channel to become available, up to <see cref="ConnectionInfo.Timeout"/>.
+        /// </summary>
+        /// <param name="cancellationToken">The token to stop waiting.</param>
+        /// <exception cref="SshOperationTimeoutException">No session channel became available within <see cref="ConnectionInfo.Timeout"/>.</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+        /// <remarks>
+        /// A session channel stays unavailable while <see cref="ConnectionInfo.MaxSessions"/> channels are open, or
+        /// are still open on the server because it has not closed them yet.
+        /// </remarks>
+        private void WaitForSessionSemaphore(CancellationToken cancellationToken)
+        {
+            TimeSpan timeout;
+            bool isSemaphoreObtained;
+
+            try
+            {
+                if (SessionSemaphore.Wait(0, cancellationToken))
+                {
+                    return;
+                }
+
+                timeout = ConnectionInfo.Timeout;
+                isSemaphoreObtained = SessionSemaphore.Wait(timeout, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                _ = Interlocked.Exchange(ref _sessionSemaphoreObtained, 0);
+                throw;
+            }
+
+            if (!isSemaphoreObtained)
+            {
+                _ = Interlocked.Exchange(ref _sessionSemaphoreObtained, 0);
+                throw new SshOperationTimeoutException(string.Format(CultureInfo.CurrentCulture,
+                                                                     "Timed out waiting for a session channel to become available (Timeout: {0}): the maximum number of session channels are open, or are still being closed by the server.",
+                                                                     timeout));
             }
         }
 
@@ -489,7 +560,22 @@ namespace Renci.SshNet.Channels
                     // The server has not responded yet to an open that we stopped waiting for: keep listening for its
                     // response, to close the channel on the server if it confirms the open. The channel is disposed
                     // when the server closes it, rejects the open or the session ends.
-                    if (_isOpenAbandoned && _isOpenResponsePending && IsConnected)
+                    if (_isOpenAbandoned && _isOpenResponsePending && !_isSessionEnded && IsConnected)
+                    {
+                        _isDisposeDeferred = true;
+                        return;
+                    }
+                }
+
+                // Close the channel before disposing it, to know whether the server closed it in time.
+                Close();
+
+                lock (_openLock)
+                {
+                    // The wait for the SSH_MSG_CHANNEL_CLOSE of the server timed out: keep listening for it, to
+                    // release the session semaphore when the server actually closes the channel. The channel is
+                    // disposed when that message arrives or the session ends.
+                    if (IsWaitingForServerClose && !_isSessionEnded && IsConnected)
                     {
                         _isDisposeDeferred = true;
                         return;
@@ -518,7 +604,8 @@ namespace Renci.SshNet.Channels
         }
 
         /// <summary>
-        /// Completes a <see cref="Dispose(bool)"/> that was postponed until the server responds to an abandoned open.
+        /// Completes a <see cref="Dispose(bool)"/> that was postponed until the server responds to an abandoned open
+        /// or closes the channel.
         /// </summary>
         private void CompleteDeferredDispose()
         {
@@ -536,14 +623,20 @@ namespace Renci.SshNet.Channels
         }
 
         /// <summary>
-        /// Stops waiting for the response to an abandoned open when the session ends, as the server can no longer
-        /// respond.
+        /// Stops waiting for the response to an abandoned open, or for the server to close the channel, when the
+        /// session ends, as the server can no longer respond.
         /// </summary>
         private void OnSessionEnded()
         {
             lock (_openLock)
             {
                 _isOpenResponsePending = false;
+                _isSessionEnded = true;
+            }
+
+            if (IsWaitingForServerClose)
+            {
+                ReleaseSemaphore();
             }
 
             CompleteDeferredDispose();

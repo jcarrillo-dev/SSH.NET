@@ -12,7 +12,7 @@ using Renci.SshNet.Messages.Connection;
 namespace Renci.SshNet.Tests.Classes.Channels
 {
     /// <summary>
-    /// The server confirms the open of the channel after <see cref="ChannelSession.Open"/> stopped waiting for it, and
+    /// The server confirms the open of the channel after <see cref="ChannelSession.Open()"/> stopped waiting for it, and
     /// the channel is not disposed: nobody will use the channel, so it must be closed on the server.
     /// </summary>
     [TestClass]

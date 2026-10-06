@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -404,6 +405,10 @@ namespace Renci.SshNet.Tests.Classes
             }
 
             public void Open()
+            {
+            }
+
+            public void Open(CancellationToken cancellationToken)
             {
             }
 

@@ -13,7 +13,7 @@ using Renci.SshNet.Messages.Connection;
 namespace Renci.SshNet.Tests.Classes.Channels
 {
     /// <summary>
-    /// The server confirms the open of the channel after <see cref="ChannelSession.Open"/> stopped waiting for it,
+    /// The server confirms the open of the channel after <see cref="ChannelSession.Open()"/> stopped waiting for it,
     /// while another thread disposes the channel: the message listener thread then closes the channel on the server
     /// while disposing the channel closes it too. Both check that the close message was not sent
     /// before sending it, but only one SSH_MSG_CHANNEL_CLOSE message may be sent.
