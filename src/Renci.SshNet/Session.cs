@@ -715,6 +715,7 @@ namespace Renci.SshNet
         /// <exception cref="SshConnectionException">SSH session could not be established.</exception>
         /// <exception cref="SshAuthenticationException">Authentication of SSH session failed.</exception>
         /// <exception cref="ProxyException">Failed to establish proxy connection.</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled; the socket is then closed.</exception>
         public async Task ConnectAsync(CancellationToken cancellationToken)
         {
             // If connected don't connect again
@@ -724,6 +725,9 @@ namespace Renci.SshNet
             }
 
             await _connectLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            var isConnectCanceled = false;
+            var cancellationRegistration = default(CancellationTokenRegistration);
 
             try
             {
@@ -743,6 +747,15 @@ namespace Renci.SshNet
 
                 var serverIdentification = await _serviceFactory.CreateProtocolVersionExchange()
                                                             .StartAsync(ClientVersion, _socket, cancellationToken).ConfigureAwait(false);
+
+                // The key exchange, the service request and the authentication below wait synchronously for the server,
+                // up to ConnectionInfo.Timeout for each step: closing the socket when the token is canceled interrupts
+                // these waits.
+                cancellationRegistration = cancellationToken.Register(() =>
+                    {
+                        isConnectCanceled = true;
+                        CancelConnect();
+                    });
 
                 // Set connection versions
                 ServerVersion = ConnectionInfo.ServerVersion = serverIdentification.ToString();
@@ -824,9 +837,21 @@ namespace Renci.SshNet
                 RegisterMessage("SSH_MSG_CHANNEL_DATA");
                 RegisterMessage("SSH_MSG_CHANNEL_EOF");
                 RegisterMessage("SSH_MSG_CHANNEL_CLOSE");
+
+                // The token may have been canceled after the last wait: the socket is then closed.
+                cancellationRegistration.Dispose();
+                if (isConnectCanceled)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
+            }
+            catch (Exception ex) when (isConnectCanceled && ex is not OperationCanceledException)
+            {
+                throw new OperationCanceledException("The connect operation was canceled.", ex, cancellationToken);
             }
             finally
             {
+                cancellationRegistration.Dispose();
                 _ = _connectLock.Release();
             }
         }
@@ -852,6 +877,17 @@ namespace Renci.SshNet
             {
                 _ = _messageListenerCompleted.WaitOne();
             }
+        }
+
+        /// <summary>
+        /// Interrupts a connect that is waiting for the server, by closing the socket.
+        /// </summary>
+        private void CancelConnect()
+        {
+            // The errors raised because the socket is closed are expected: do not report them.
+            _isDisconnecting = true;
+
+            SocketDisconnectAndDispose();
         }
 
         private void Disconnect(DisconnectReason reason, string message)

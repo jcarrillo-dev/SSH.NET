@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Threading;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -26,10 +27,10 @@ namespace Renci.SshNet.Tests.Classes
         internal Mock<IServiceFactory> ServiceFactoryMock { get; private set; }
         internal Mock<ISocketFactory> SocketFactoryMock { get; private set; }
         internal Mock<IConnector> ConnectorMock { get; private set; }
+        internal Mock<IClientAuthentication> ClientAuthenticationMock { get; private set; }
 
         private Mock<IProtocolVersionExchange> _protocolVersionExchangeMock;
         private Mock<IKeyExchange> _keyExchangeMock;
-        private Mock<IClientAuthentication> _clientAuthenticationMock;
         private IPEndPoint _serverEndPoint;
         private string[] _keyExchangeAlgorithms;
         private bool _authenticationStarted;
@@ -200,7 +201,7 @@ namespace Renci.SshNet.Tests.Classes
             ConnectorMock = new Mock<IConnector>(MockBehavior.Strict);
             _protocolVersionExchangeMock = new Mock<IProtocolVersionExchange>(MockBehavior.Strict);
             _keyExchangeMock = new Mock<IKeyExchange>(MockBehavior.Strict);
-            _clientAuthenticationMock = new Mock<IClientAuthentication>(MockBehavior.Strict);
+            ClientAuthenticationMock = new Mock<IClientAuthentication>(MockBehavior.Strict);
         }
 
         private void SetupMocks()
@@ -209,10 +210,14 @@ namespace Renci.SshNet.Tests.Classes
                                   .Returns(ConnectorMock.Object);
             _ = ConnectorMock.Setup(p => p.Connect(ConnectionInfo))
                              .Returns(ClientSocket);
+            _ = ConnectorMock.Setup(p => p.ConnectAsync(ConnectionInfo, It.IsAny<CancellationToken>()))
+                             .ReturnsAsync(ClientSocket);
             _ = ServiceFactoryMock.Setup(p => p.CreateProtocolVersionExchange())
                                   .Returns(_protocolVersionExchangeMock.Object);
             _ = _protocolVersionExchangeMock.Setup(p => p.Start(Session.ClientVersion, ClientSocket, ConnectionInfo.Timeout))
                                             .Returns(() => ServerIdentification);
+            _ = _protocolVersionExchangeMock.Setup(p => p.StartAsync(Session.ClientVersion, ClientSocket, It.IsAny<CancellationToken>()))
+                                            .ReturnsAsync(() => ServerIdentification);
             _ = ServiceFactoryMock.Setup(p => p.CreateKeyExchange(ConnectionInfo.KeyExchangeAlgorithms, _keyExchangeAlgorithms)).Returns(_keyExchangeMock.Object);
 
             _ = _keyExchangeMock.Setup(p => p.Name)
@@ -250,8 +255,8 @@ namespace Renci.SshNet.Tests.Classes
                                 .Returns((Compressor)null);
             _ = _keyExchangeMock.Setup(p => p.Dispose());
             _ = ServiceFactoryMock.Setup(p => p.CreateClientAuthentication())
-                                  .Returns(_clientAuthenticationMock.Object);
-            _ = _clientAuthenticationMock.Setup(p => p.Authenticate(ConnectionInfo, Session));
+                                  .Returns(ClientAuthenticationMock.Object);
+            _ = ClientAuthenticationMock.Setup(p => p.Authenticate(ConnectionInfo, Session));
         }
 
         private class ServiceAcceptMessageBuilder
