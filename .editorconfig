@@ -3,6 +3,10 @@ root=true
 
 [*]
 
+# The .cs files are checked out with LF line endings whatever core.autocrlf is (eol=lf in .gitattributes).
+# Without this, IDE0055 expects the line endings of the operating system and fails the build on Windows
+# (with EnforceCodeStyleInBuild).
+end_of_line = lf
 insert_final_newline = true
 indent_style = space
 indent_size = 4
