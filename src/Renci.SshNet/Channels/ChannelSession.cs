@@ -136,7 +136,7 @@ namespace Renci.SshNet.Channels
 
             if (!IsOpen)
             {
-                throw new SshException(string.Format(CultureInfo.CurrentCulture, "Failed to open a channel after {0} attempts.", _failedOpenAttempts));
+                throw new SshChannelOpenRejectedException(string.Format(CultureInfo.CurrentCulture, "Failed to open a channel after {0} attempts.", _failedOpenAttempts));
             }
         }
 
