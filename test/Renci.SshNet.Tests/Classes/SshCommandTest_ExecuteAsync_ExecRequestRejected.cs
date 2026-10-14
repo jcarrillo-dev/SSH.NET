@@ -67,7 +67,7 @@ namespace Renci.SshNet.Tests.Classes
         [Timeout(10000)]
         public void ExecuteShouldThrowSshExecRequestRejectedException()
         {
-            var exception = Assert.ThrowsExactly<SshExecRequestRejectedException>(() => _sshCommand.Execute());
+            var exception = Assert.ThrowsExactly<SshExecRequestRejectedException>(_sshCommand.Execute);
 
             Assert.AreEqual(ExpectedMessage, exception.Message);
         }
@@ -76,7 +76,7 @@ namespace Renci.SshNet.Tests.Classes
         [Timeout(10000)]
         public void BeginExecuteShouldThrowSshExecRequestRejectedException()
         {
-            var exception = Assert.ThrowsExactly<SshExecRequestRejectedException>(() => _sshCommand.BeginExecute());
+            var exception = Assert.ThrowsExactly<SshExecRequestRejectedException>(_sshCommand.BeginExecute);
 
             Assert.AreEqual(ExpectedMessage, exception.Message);
         }
