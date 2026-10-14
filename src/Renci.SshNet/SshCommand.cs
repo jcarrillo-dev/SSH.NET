@@ -241,6 +241,7 @@ namespace Renci.SshNet
         /// <exception cref="ObjectDisposedException">Instance has been disposed. Thrown synchronously.</exception>
         /// <exception cref="OperationCanceledException">The <see cref="Task"/> has been cancelled.</exception>
         /// <exception cref="SshOperationTimeoutException">The command timed out according to <see cref="CommandTimeout"/>.</exception>
+        /// <exception cref="SshException">The request to execute the command was not accepted by the server. Thrown synchronously.</exception>
 #pragma warning disable CA1849 // Call async methods when in an async method; PipeStream.DisposeAsync would complete synchronously anyway.
         public Task ExecuteAsync(CancellationToken cancellationToken = default)
         {
@@ -309,7 +310,16 @@ namespace Renci.SshNet
                 throw new SshOperationTimeoutException($"Command '{CommandText}' timed out. ({nameof(CommandTimeout)}: {CommandTimeout}).");
             }
 
-            _ = _channel.SendExecRequest(CommandText);
+            if (!_channel.SendExecRequest(CommandText))
+            {
+                // The server refused to run the command (for example, OpenSSH for Windows when the command does not fit
+                // in a Windows command line) and may keep the channel open: waiting for its close would never end.
+                var exception = new SshException("The request to execute the command was not accepted by the server. Consult the server log for more information.");
+                _ = _tcs.TrySetException(exception);
+                SetAsyncComplete(setResult: false);
+                _channel.Dispose();
+                throw exception;
+            }
 
             if (cancellationToken.CanBeCanceled)
             {
