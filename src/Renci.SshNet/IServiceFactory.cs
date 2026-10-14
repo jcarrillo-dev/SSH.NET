@@ -126,6 +126,32 @@ namespace Renci.SshNet
                                       int bufferSize);
 
         /// <summary>
+        /// Creates a shell stream that runs a command on a pseudo-terminal with an exec request.
+        /// </summary>
+        /// <param name="session">The SSH session.</param>
+        /// <param name="terminalName">The <c>TERM</c> environment variable.</param>
+        /// <param name="columns">The terminal width in columns.</param>
+        /// <param name="rows">The terminal height in rows.</param>
+        /// <param name="width">The terminal width in pixels.</param>
+        /// <param name="height">The terminal height in pixels.</param>
+        /// <param name="terminalModeValues">The terminal mode values.</param>
+        /// <param name="bufferSize">Size of the buffer.</param>
+        /// <param name="command">The command to execute instead of the user's shell.</param>
+        /// <returns>
+        /// The created <see cref="ShellStream"/> instance.
+        /// </returns>
+        /// <exception cref="SshConnectionException">Client is not connected.</exception>
+        ShellStream CreateShellStream(ISession session,
+                                      string terminalName,
+                                      uint columns,
+                                      uint rows,
+                                      uint width,
+                                      uint height,
+                                      IDictionary<TerminalModes, uint> terminalModeValues,
+                                      int bufferSize,
+                                      string command);
+
+        /// <summary>
         /// Creates a shell stream without allocating a pseudo terminal.
         /// </summary>
         /// <param name="session">The SSH session.</param>

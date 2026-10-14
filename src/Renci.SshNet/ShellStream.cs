@@ -82,6 +82,27 @@ namespace Renci.SshNet
         /// <exception cref="SshException">The pseudo-terminal request was not accepted by the server.</exception>
         /// <exception cref="SshException">The request to start a shell was not accepted by the server.</exception>
         internal ShellStream(ISession session, string terminalName, uint columns, uint rows, uint width, uint height, IDictionary<TerminalModes, uint> terminalModeValues, int bufferSize)
+               : this(session, terminalName, columns, rows, width, height, terminalModeValues, bufferSize, command: null)
+        {
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ShellStream"/> class that runs <paramref name="command"/> on a
+        /// pseudo-terminal with an exec request instead of starting the user's login shell with a shell request.
+        /// </summary>
+        /// <param name="session">The SSH session.</param>
+        /// <param name="terminalName">The <c>TERM</c> environment variable.</param>
+        /// <param name="columns">The terminal width in columns.</param>
+        /// <param name="rows">The terminal width in rows.</param>
+        /// <param name="width">The terminal width in pixels.</param>
+        /// <param name="height">The terminal height in pixels.</param>
+        /// <param name="terminalModeValues">The terminal mode values.</param>
+        /// <param name="bufferSize">The size of the buffer.</param>
+        /// <param name="command">The command to execute, or <see langword="null"/> to start the user's shell.</param>
+        /// <exception cref="SshException">The channel could not be opened.</exception>
+        /// <exception cref="SshException">The pseudo-terminal request was not accepted by the server.</exception>
+        /// <exception cref="SshException">The request to start a shell or to execute the command was not accepted by the server.</exception>
+        internal ShellStream(ISession session, string terminalName, uint columns, uint rows, uint width, uint height, IDictionary<TerminalModes, uint> terminalModeValues, int bufferSize, string? command)
                : this(session, bufferSize, noTerminal: false)
         {
             try
@@ -93,9 +114,14 @@ namespace Renci.SshNet
                     throw new SshException("The pseudo-terminal request was not accepted by the server. Consult the server log for more information.");
                 }
 
-                if (!_channel.SendShellRequest())
+                if (command is null && !_channel.SendShellRequest())
                 {
                     throw new SshException("The request to start a shell was not accepted by the server. Consult the server log for more information.");
+                }
+
+                if (command is not null && !_channel.SendExecRequest(command))
+                {
+                    throw new SshException("The request to execute the command was not accepted by the server. Consult the server log for more information.");
                 }
             }
             catch
