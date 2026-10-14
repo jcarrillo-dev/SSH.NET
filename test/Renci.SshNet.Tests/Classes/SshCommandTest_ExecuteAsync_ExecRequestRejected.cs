@@ -52,9 +52,9 @@ namespace Renci.SshNet.Tests.Classes
 
         [TestMethod]
         [Timeout(10000)]
-        public async Task ExecuteAsyncShouldThrowSshExceptionAndEndTheOutput()
+        public async Task ExecuteAsyncShouldThrowSshExecRequestRejectedExceptionAndEndTheOutput()
         {
-            var exception = await Assert.ThrowsExactlyAsync<SshException>(() => _sshCommand.ExecuteAsync());
+            var exception = await Assert.ThrowsExactlyAsync<SshExecRequestRejectedException>(() => _sshCommand.ExecuteAsync());
 
             Assert.AreEqual(ExpectedMessage, exception.Message);
             Assert.AreEqual(-1, _sshCommand.OutputStream.ReadByte());
@@ -65,20 +65,66 @@ namespace Renci.SshNet.Tests.Classes
 
         [TestMethod]
         [Timeout(10000)]
-        public void ExecuteShouldThrowSshException()
+        public void ExecuteShouldThrowSshExecRequestRejectedException()
         {
-            var exception = Assert.ThrowsExactly<SshException>(() => _sshCommand.Execute());
+            var exception = Assert.ThrowsExactly<SshExecRequestRejectedException>(() => _sshCommand.Execute());
 
             Assert.AreEqual(ExpectedMessage, exception.Message);
         }
 
         [TestMethod]
         [Timeout(10000)]
-        public void EndExecuteShouldThrowSshException()
+        public void BeginExecuteShouldThrowSshExecRequestRejectedException()
         {
-            var exception = Assert.ThrowsExactly<SshException>(() => _sshCommand.EndExecute(_sshCommand.BeginExecute()));
+            var exception = Assert.ThrowsExactly<SshExecRequestRejectedException>(() => _sshCommand.BeginExecute());
 
             Assert.AreEqual(ExpectedMessage, exception.Message);
+        }
+
+        /// <summary>
+        /// The rejection is thrown synchronously: the task that the command completes with the same exception must not end
+        /// up as an unobserved task exception.
+        /// </summary>
+        [TestMethod]
+        [Timeout(30000)]
+        public void RejectionShouldNotLeaveAnUnobservedTaskException()
+        {
+            var unobserved = 0;
+            void OnUnobserved(object sender, UnobservedTaskExceptionEventArgs e)
+            {
+                if (e.Exception.InnerException is SshExecRequestRejectedException)
+                {
+                    _ = System.Threading.Interlocked.Increment(ref unobserved);
+                }
+            }
+
+            TaskScheduler.UnobservedTaskException += OnUnobserved;
+            try
+            {
+                for (var i = 0; i < 20; i++)
+                {
+                    RejectAndForget();
+                }
+
+                for (var i = 0; i < 3; i++)
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                }
+
+                Assert.AreEqual(0, unobserved);
+            }
+            finally
+            {
+                TaskScheduler.UnobservedTaskException -= OnUnobserved;
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private void RejectAndForget()
+        {
+            using var command = new SshCommand(_sessionMock.Object, _commandText, Encoding.UTF8);
+            _ = Assert.ThrowsExactly<SshExecRequestRejectedException>(() => command.ExecuteAsync());
         }
     }
 }
