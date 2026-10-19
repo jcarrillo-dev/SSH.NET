@@ -171,7 +171,14 @@ namespace Renci.SshNet
                 // Without its Closed event the channel can no longer signal the operations that wait for the server (with
                 // an infinite OperationTimeout they would wait forever): they fail now with "Channel was closed.", before
                 // the close of the channel, which waits for the server.
-                _ = _channelClosedWaitHandle?.Set();
+                try
+                {
+                    _ = _channelClosedWaitHandle?.Set();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Another thread disposed this session at the same time: its waiters were already woken.
+                }
 
                 channel.Dispose();
             }
