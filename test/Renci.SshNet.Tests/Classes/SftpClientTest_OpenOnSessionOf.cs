@@ -48,7 +48,10 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestCleanup]
-        public void Cleanup() => _owner?.Dispose();
+        public void Cleanup()
+        {
+            _owner?.Dispose();
+        }
 
         [TestMethod]
         public void OpenOnSessionOf_OpensAChannelOnTheSameSession_AndDisposingItKeepsTheSession()
