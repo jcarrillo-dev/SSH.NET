@@ -30,6 +30,7 @@ namespace Renci.SshNet
         private EventWaitHandle _errorOccurredWaitHandle = new ManualResetEvent(initialState: false);
         private EventWaitHandle _sessionDisconnectedWaitHandle = new ManualResetEvent(initialState: false);
         private EventWaitHandle _channelClosedWaitHandle = new ManualResetEvent(initialState: false);
+        private volatile bool _isChannelClosedByServer;
         private bool _isDisposed;
 
         /// <inheritdoc/>
@@ -99,11 +100,20 @@ namespace Renci.SshNet
         }
 
         /// <summary>
+        /// Gets a value indicating whether the server closed the channel of the subsystem.
+        /// </summary>
+        protected bool IsChannelClosedByServer
+        {
+            get { return _isChannelClosedByServer; }
+        }
+
+        /// <summary>
         /// Connects the subsystem using a new SSH channel session.
         /// </summary>
         /// <exception cref="InvalidOperationException">The session is already connected.</exception>
         /// <exception cref="ObjectDisposedException">The method was called after the session was disposed.</exception>
-        /// <exception cref="SshException">The channel session could not be opened, or the subsystem could not be executed.</exception>
+        /// <exception cref="SshException">The channel session could not be opened.</exception>
+        /// <exception cref="SshSubsystemRequestRejectedException">The server did not accept the request to start the subsystem.</exception>
         public void Connect()
         {
             ObjectDisposedException.ThrowIf(_isDisposed, this);
@@ -118,6 +128,7 @@ namespace Renci.SshNet
             _ = _sessionDisconnectedWaitHandle.Reset();
             _ = _sessionDisconnectedWaitHandle.Reset();
             _ = _channelClosedWaitHandle.Reset();
+            _isChannelClosedByServer = false;
 
             _session.ErrorOccured += Session_ErrorOccurred;
             _session.Disconnected += Session_Disconnected;
@@ -134,9 +145,9 @@ namespace Renci.SshNet
                 Disconnect();
 
                 // signal subsystem failure
-                throw new SshException(string.Format(CultureInfo.InvariantCulture,
-                                                     "Subsystem '{0}' could not be executed.",
-                                                     _subsystemName));
+                throw new SshSubsystemRequestRejectedException(string.Format(CultureInfo.InvariantCulture,
+                                                                             "Subsystem '{0}' could not be executed.",
+                                                                             _subsystemName));
             }
 
             OnChannelOpen();
@@ -228,6 +239,7 @@ namespace Renci.SshNet
 
         private void Channel_Closed(object sender, ChannelEventArgs e)
         {
+            _isChannelClosedByServer = true;
             _ = _channelClosedWaitHandle?.Set();
         }
 

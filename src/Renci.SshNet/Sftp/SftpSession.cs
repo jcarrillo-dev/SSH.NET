@@ -244,7 +244,16 @@ namespace Renci.SshNet.Sftp
         {
             SendMessage(new SftpInitRequest(MaximumSupportedVersion));
 
-            WaitOnHandle(_sftpVersionConfirmed, OperationTimeout);
+            try
+            {
+                WaitOnHandle(_sftpVersionConfirmed, OperationTimeout);
+            }
+            catch (SshException ex) when (IsChannelClosedByServer)
+            {
+                // The server accepted the subsystem request but closed the channel without answering the SFTP version
+                // exchange: e.g. a ForceCommand that runs something else, or a subsystem whose program does not exist.
+                throw new SshSubsystemRequestRejectedException("The server closed the channel before starting the sftp subsystem.", ex);
+            }
 
             if (ProtocolVersion is > MaximumSupportedVersion or < MinimumSupportedVersion)
             {
