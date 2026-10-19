@@ -167,6 +167,12 @@ namespace Renci.SshNet
                 channel.DataReceived -= Channel_DataReceived;
                 channel.Exception -= Channel_Exception;
                 channel.Closed -= Channel_Closed;
+
+                // Without its Closed event the channel can no longer signal the operations that wait for the server (with
+                // an infinite OperationTimeout they would wait forever): they fail now with "Channel was closed.", before
+                // the close of the channel, which waits for the server.
+                _ = _channelClosedWaitHandle?.Set();
+
                 channel.Dispose();
             }
         }

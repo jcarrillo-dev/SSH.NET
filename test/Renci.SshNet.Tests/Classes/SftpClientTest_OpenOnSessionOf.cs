@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,6 +65,24 @@ namespace Renci.SshNet.Tests.Classes
             Assert.AreEqual(0, _session.DisposeCalls);
             Assert.AreEqual(0, _session.OnDisconnectingCalls);
             Assert.IsTrue(_owner.IsConnected);
+        }
+
+        [TestMethod]
+        public async Task Dispose_WakesAnOperationWaitingForTheServer()
+        {
+            Connect(SubsystemAnswer.Start);
+            var sftp = SftpClient.OpenOnSessionOf(_owner);
+
+            // The fake server never answers the open request: the operation waits until the channel is closed.
+            Task<SftpFileStream> openTask = sftp.OpenAsync("path", FileMode.Open, FileAccess.Read, CancellationToken.None);
+            Assert.IsFalse(openTask.IsCompleted);
+
+            sftp.Dispose();
+
+            Task finished = await Task.WhenAny(openTask, Task.Delay(TimeSpan.FromSeconds(10)));
+            Assert.AreSame(openTask, finished, "Disposing the client must wake the operation that waits for the server.");
+            var ex = await Assert.ThrowsExactlyAsync<SshException>(() => openTask);
+            Assert.AreEqual("Channel was closed.", ex.Message);
         }
 
         [TestMethod]
