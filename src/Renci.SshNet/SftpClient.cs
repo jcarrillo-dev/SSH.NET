@@ -282,6 +282,44 @@ namespace Renci.SshNet
             _bufferSize = 1024 * 32;
         }
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SftpClient"/> class on the SSH session of another client.
+        /// </summary>
+        /// <param name="sessionOwner">The connected client whose SSH session is used.</param>
+        private SftpClient(BaseClient sessionOwner)
+            : base(sessionOwner)
+        {
+            _operationTimeout = Timeout.Infinite;
+            _bufferSize = 1024 * 32;
+        }
+
+        /// <summary>
+        /// Opens an SFTP channel on the SSH session of an already connected client, without opening a new connection.
+        /// </summary>
+        /// <param name="sessionOwner">The connected client whose SSH session is used.</param>
+        /// <returns>
+        /// An <see cref="SftpClient"/> that is already connected. Disposing it closes only its SFTP channel: the SSH session
+        /// still belongs to <paramref name="sessionOwner"/>, and it cannot be connected again.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="sessionOwner"/> is <see langword="null"/>.</exception>
+        /// <exception cref="SshConnectionException"><paramref name="sessionOwner"/> is not connected.</exception>
+        /// <exception cref="SshChannelOpenRejectedException">The server did not open the channel.</exception>
+        /// <exception cref="SshSubsystemRequestRejectedException">The server did not start the sftp subsystem.</exception>
+        public static SftpClient OpenOnSessionOf(BaseClient sessionOwner)
+        {
+            var client = new SftpClient(sessionOwner);
+            try
+            {
+                client.OnConnected();
+                return client;
+            }
+            catch
+            {
+                client.Dispose();
+                throw;
+            }
+        }
+
         #endregion Constructors
 
         /// <summary>
@@ -1066,6 +1104,48 @@ namespace Renci.SshNet
 
             // Wait for operation to complete, then return result or throw exception
             ar.EndInvoke();
+        }
+
+        /// <summary>
+        /// Writes all the data of <paramref name="input"/> into an existing remote file, starting at <paramref name="offset"/>,
+        /// without creating, truncating or appending to it. Like <see cref="UploadFile(Stream, string, bool, Action{ulong})"/>,
+        /// it sends the write requests without waiting for each response.
+        /// </summary>
+        /// <param name="input">Stream with the data to write, read from its current position to its end.</param>
+        /// <param name="path">Remote file path.</param>
+        /// <param name="offset">Position in the remote file of the first byte written.</param>
+        /// <param name="writeCallback">The callback to invoke with the number of bytes written so far (from <paramref name="offset"/>).</param>
+        /// <exception cref="ArgumentNullException"><paramref name="input"/> is <see langword="null"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="path"/> is <see langword="null"/> or contains only whitespace characters.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/> is negative.</exception>
+        /// <exception cref="SshConnectionException">Client is not connected.</exception>
+        /// <exception cref="SftpPathNotFoundException"><paramref name="path"/> was not found on the remote host.</exception>
+        /// <exception cref="SftpPermissionDeniedException">Permission to write the file was denied by the remote host.</exception>
+        /// <exception cref="SshException">A SSH error where <see cref="Exception.Message" /> is the message from the remote host.</exception>
+        /// <exception cref="ObjectDisposedException">The method was called after the client was disposed.</exception>
+        public void WriteFile(Stream input, string path, long offset, Action<ulong>? writeCallback = null)
+        {
+            ArgumentNullException.ThrowIfNull(input);
+            ArgumentException.ThrowIfNullOrWhiteSpace(path);
+            ArgumentOutOfRangeException.ThrowIfNegative(offset);
+            CheckDisposed();
+
+            IProgress<UploadFileProgressReport>? progress = null;
+
+            if (writeCallback != null)
+            {
+                progress = new ThreadPoolProgress<UploadFileProgressReport>(r => writeCallback(r.TotalBytesUploaded - (ulong)offset));
+            }
+
+            InternalUploadFile(
+                input,
+                path,
+                Flags.Write,
+                asyncResult: null,
+                progress,
+                isAsync: false,
+                CancellationToken.None,
+                (ulong)offset).GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
@@ -2456,7 +2536,8 @@ namespace Renci.SshNet
             SftpUploadAsyncResult? asyncResult,
             IProgress<UploadFileProgressReport>? uploadProgress,
             bool isAsync,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            ulong startOffset = 0)
         {
             Debug.Assert(isAsync || cancellationToken == default);
 
@@ -2479,7 +2560,7 @@ namespace Renci.SshNet
                 handle = _sftpSession.RequestOpen(fullPath, flags);
             }
 
-            ulong offset = 0;
+            var offset = startOffset;
 
             // create buffer of optimal length
             var dataCapacity = (int)_sftpSession.CalculateOptimalWriteLength(_bufferSize, handle);

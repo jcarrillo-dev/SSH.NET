@@ -24,6 +24,13 @@ namespace Renci.SshNet
         private readonly ILogger _logger;
         private readonly IServiceFactory _serviceFactory;
         private readonly object _keepAliveLock = new object();
+
+        /// <summary>
+        /// Holds value indicating whether <see cref="Session"/> belongs to another client, whose session this client uses
+        /// without connecting, disconnecting or disposing it.
+        /// </summary>
+        private readonly bool _isSessionShared;
+
         private TimeSpan _keepAliveInterval;
         private Timer? _keepAliveTimer;
         private ConnectionInfo _connectionInfo;
@@ -197,9 +204,30 @@ namespace Renci.SshNet
         }
 
         /// <summary>
+        /// Initializes a new instance of the <see cref="BaseClient"/> class that uses the SSH session of another, already
+        /// connected, client: it opens its own channels on that session, and connecting, disconnecting or disposing it never
+        /// connects, disconnects or disposes that session, which still belongs to <paramref name="sessionOwner"/>.
+        /// </summary>
+        /// <param name="sessionOwner">The connected client whose SSH session is used.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="sessionOwner"/> is <see langword="null"/>.</exception>
+        /// <exception cref="SshConnectionException"><paramref name="sessionOwner"/> is not connected.</exception>
+        private protected BaseClient(BaseClient sessionOwner)
+            : this(ConnectionInfoOf(sessionOwner), ownsConnectionInfo: false, sessionOwner.ServiceFactory)
+        {
+            var session = sessionOwner.Session;
+            if (session is null || !session.IsConnected)
+            {
+                throw new SshConnectionException("Client not connected.");
+            }
+
+            Session = session;
+            _isSessionShared = true;
+        }
+
+        /// <summary>
         /// Connects client to the server.
         /// </summary>
-        /// <exception cref="InvalidOperationException">The client is already connected.</exception>
+        /// <exception cref="InvalidOperationException">The client is already connected, or it uses the session of another client.</exception>
         /// <exception cref="ObjectDisposedException">The method was called after the client was disposed.</exception>
         /// <exception cref="SocketException">Socket connection to the SSH server or proxy server could not be established, or an error occurred while resolving the hostname.</exception>
         /// <exception cref="SshConnectionException">SSH session could not be established.</exception>
@@ -208,6 +236,7 @@ namespace Renci.SshNet
         public void Connect()
         {
             CheckDisposed();
+            ThrowIfSessionShared();
 
             // TODO (see issue #1758):
             // we're not stopping the keep-alive timer and disposing the session here
@@ -276,6 +305,7 @@ namespace Renci.SshNet
         public async Task ConnectAsync(CancellationToken cancellationToken)
         {
             CheckDisposed();
+            ThrowIfSessionShared();
             cancellationToken.ThrowIfCancellationRequested();
 
             // TODO (see issue #1758):
@@ -398,7 +428,10 @@ namespace Renci.SshNet
         /// </summary>
         protected virtual void OnDisconnecting()
         {
-            Session?.OnDisconnecting();
+            if (!_isSessionShared)
+            {
+                Session?.OnDisconnecting();
+            }
         }
 
         /// <summary>
@@ -608,7 +641,26 @@ namespace Renci.SshNet
             if (session != null)
             {
                 Session = null;
-                DisposeSession(session);
+
+                // A shared session belongs to the client that connected it.
+                if (!_isSessionShared)
+                {
+                    DisposeSession(session);
+                }
+            }
+        }
+
+        private static ConnectionInfo ConnectionInfoOf(BaseClient sessionOwner)
+        {
+            ArgumentNullException.ThrowIfNull(sessionOwner);
+            return sessionOwner.ConnectionInfo;
+        }
+
+        private void ThrowIfSessionShared()
+        {
+            if (_isSessionShared)
+            {
+                throw new InvalidOperationException("The client uses the session of another client and cannot connect it.");
             }
         }
 
