@@ -241,17 +241,30 @@ namespace Renci.SshNet
         /// <inheritdoc/>
         public override void Flush()
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-
-            if (_writeBuffer.ActiveLength > 0)
+            try
             {
-                _channel.SendData(
-                    _writeBuffer.DangerousGetUnderlyingBuffer(),
-                    _writeBuffer.ActiveStartOffset,
-                    _writeBuffer.ActiveLength);
+                ObjectDisposedException.ThrowIf(_disposed, this);
 
-                _writeBuffer.Discard(_writeBuffer.ActiveLength);
+                if (_writeBuffer.ActiveLength > 0)
+                {
+                    _channel.SendData(
+                        _writeBuffer.DangerousGetUnderlyingBuffer(),
+                        _writeBuffer.ActiveStartOffset,
+                        _writeBuffer.ActiveLength);
+                }
             }
+            finally
+            {
+                // What was written may be a password typed into the shell: do not keep it in the reused buffer. Also when
+                // sending fails (a later Flush would send it again) or the stream is already disposed (it will not be sent).
+                ClearWriteBuffer();
+            }
+        }
+
+        private void ClearWriteBuffer()
+        {
+            _writeBuffer.ActiveSpan.Clear();
+            _writeBuffer.Discard(_writeBuffer.ActiveLength);
         }
 
         /// <summary>
@@ -1016,6 +1029,10 @@ namespace Renci.SshNet
             // to close it, which is processed on the message listener thread, and that thread may first have to
             // deliver data received before the event handler was removed (Channel_DataReceived takes the lock).
             _channel.Dispose();
+
+            // Bytes written but not flushed are never sent now. Only after closing the channel: a SendData waiting for
+            // window space on another thread fails when the channel closes, and clearing before that would send zeros.
+            ClearWriteBuffer();
 
             base.Dispose(disposing);
         }

@@ -204,6 +204,57 @@ namespace Renci.SshNet.Tests.Classes
             _channelSessionMock.Verify(p => p.Dispose(), Times.Once);
         }
 
+        [TestMethod]
+        public void Flush_ClearsTheSentBytesFromTheWriteBuffer()
+        {
+            var shellStream = CreateShellStream();
+            byte[] sent = null;
+            _channelSessionMock.Setup(p => p.SendData(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>()))
+                .Callback<byte[], int, int>((data, offset, count) => sent = data.AsSpan(offset, count).ToArray());
+            var secret = _encoding.GetBytes("s3cr3t-password");
+
+            shellStream.Write(secret, 0, secret.Length);
+            shellStream.Flush();
+
+            CollectionAssert.AreEqual(secret, sent);
+            Assert.IsTrue(IsWriteBufferClear(shellStream), "The sent bytes are still in the write buffer.");
+        }
+
+        [TestMethod]
+        public void Flush_SendDataThrows_ClearsAndDiscardsTheWrittenBytes()
+        {
+            var shellStream = CreateShellStream();
+            _channelSessionMock.Setup(p => p.SendData(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>()))
+                .Throws(new SshConnectionException("The channel is closed."));
+            var secret = _encoding.GetBytes("s3cr3t-password");
+            shellStream.Write(secret, 0, secret.Length);
+
+            Assert.ThrowsExactly<SshConnectionException>(shellStream.Flush);
+            shellStream.Flush();
+
+            Assert.IsTrue(IsWriteBufferClear(shellStream), "The bytes that could not be sent are still in the write buffer.");
+            _channelSessionMock.Verify(p => p.SendData(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>()), Times.Once);
+        }
+
+        [TestMethod]
+        public void Dispose_ClearsTheBytesWrittenButNotFlushed()
+        {
+            var shellStream = CreateShellStream();
+            _channelSessionMock.Setup(p => p.Dispose());
+            var secret = _encoding.GetBytes("s3cr3t-password");
+            shellStream.Write(secret, 0, secret.Length);
+
+            shellStream.Dispose();
+
+            Assert.IsTrue(IsWriteBufferClear(shellStream), "The written bytes are still in the write buffer after Dispose.");
+        }
+
+        private static bool IsWriteBufferClear(ShellStream shellStream)
+        {
+            var writeBuffer = (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(shellStream)!;
+            return writeBuffer.DangerousGetUnderlyingBuffer().AsSpan().IndexOfAnyExcept((byte)0) < 0;
+        }
+
         private ShellStream CreateShellStream()
         {
             _sessionMock.Setup(p => p.ConnectionInfo).Returns(_connectionInfoMock.Object);
