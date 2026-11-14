@@ -69,7 +69,7 @@ namespace Renci.SshNet.Common
 
                 _buffer.ActiveReadOnlySpan.Slice(0, bytesRead).CopyTo(buffer);
 
-                _buffer.Discard(bytesRead);
+                _buffer.DiscardAndClear(bytesRead);
 
                 return bytesRead;
             }
@@ -125,7 +125,7 @@ namespace Renci.SshNet.Common
 
             ObjectDisposedException.ThrowIf(_disposed, this);
 
-            _buffer.EnsureAvailableSpace(buffer.Length);
+            _buffer.EnsureAvailableSpaceAndClear(buffer.Length);
 
             buffer.CopyTo(_buffer.AvailableSpan);
 

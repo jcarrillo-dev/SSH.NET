@@ -1,5 +1,6 @@
 ﻿#pragma warning disable
 // Copied verbatim from https://github.com/dotnet/runtime/blob/d2650b6ae7023a2d9d2c74c56116f1f18472ab04/src/libraries/Common/src/System/Net/ArrayBuffer.cs
+// except for DiscardAndClear and EnsureAvailableSpaceAndClear, which are not in dotnet/runtime.
 
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
@@ -112,6 +113,42 @@ namespace System.Net
             {
                 _activeStart = 0;
                 _availableStart = 0;
+            }
+        }
+
+        // Not in dotnet/runtime. For buffers whose content must not outlive its consumption (what a terminal or a command
+        // prints may be a secret): Discard leaves the discarded bytes in the array until later data overwrites them.
+        public void DiscardAndClear(int byteCount)
+        {
+            Debug.Assert(byteCount <= ActiveLength, $"Expected {byteCount} <= {ActiveLength}");
+            new Span<byte>(_bytes, _activeStart, byteCount).Clear();
+            Discard(byteCount);
+        }
+
+        // Not in dotnet/runtime. Like EnsureAvailableSpace, but leaves no stale copy of the active bytes: it clears the
+        // bytes vacated when they are shifted down and the old array when a larger one replaces it. Not for pooled
+        // buffers (the old array is returned to the pool before it could be cleared here).
+        public void EnsureAvailableSpaceAndClear(int byteCount)
+        {
+            Debug.Assert(!_usePool);
+
+            if (byteCount <= AvailableLength)
+            {
+                return;
+            }
+
+            byte[] oldBytes = _bytes;
+            int oldAvailableStart = _availableStart;
+
+            EnsureAvailableSpaceCore(byteCount);
+
+            if (ReferenceEquals(oldBytes, _bytes))
+            {
+                new Span<byte>(oldBytes, _availableStart, oldAvailableStart - _availableStart).Clear();
+            }
+            else
+            {
+                new Span<byte>(oldBytes, 0, oldAvailableStart).Clear();
             }
         }
 

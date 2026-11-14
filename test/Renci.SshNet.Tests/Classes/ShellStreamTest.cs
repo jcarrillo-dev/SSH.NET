@@ -249,6 +249,98 @@ namespace Renci.SshNet.Tests.Classes
             Assert.IsTrue(IsWriteBufferClear(shellStream), "The written bytes are still in the write buffer after Dispose.");
         }
 
+        [TestMethod]
+        public void Read_ClearsTheReadBytesFromTheReadBuffer()
+        {
+            var shellStream = CreateShellStream();
+            var secret = _encoding.GetBytes("s3cr3t-output-of-the-terminal");
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, secret));
+            var destination = new byte[secret.Length];
+
+            var read = shellStream.Read(destination, 0, 10);
+
+            Assert.AreEqual(10, read);
+            CollectionAssert.AreEqual(secret.AsSpan(10).ToArray(), NonZeroBytesOfReadBuffer(shellStream), "Only the unread bytes may remain in the read buffer.");
+
+            read = shellStream.Read(destination, 10, destination.Length - 10);
+
+            Assert.AreEqual(secret.Length - 10, read);
+            CollectionAssert.AreEqual(secret, destination);
+            Assert.AreEqual(0, NonZeroBytesOfReadBuffer(shellStream).Length, "The read bytes are still in the read buffer.");
+        }
+
+        [TestMethod]
+        public void ReadLine_ClearsTheReturnedLineFromTheReadBuffer()
+        {
+            var shellStream = CreateShellStream();
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, _encoding.GetBytes("s3cr3t-line\r\nrest")));
+
+            Assert.AreEqual("s3cr3t-line", shellStream.ReadLine());
+
+            CollectionAssert.AreEqual(_encoding.GetBytes("rest"), NonZeroBytesOfReadBuffer(shellStream));
+        }
+
+        [TestMethod]
+        public void Read_Text_ClearsTheReturnedTextFromTheReadBuffer()
+        {
+            var shellStream = CreateShellStream();
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, _encoding.GetBytes("s3cr3t-text")));
+
+            Assert.AreEqual("s3cr3t-text", shellStream.Read());
+
+            Assert.AreEqual(0, NonZeroBytesOfReadBuffer(shellStream).Length);
+        }
+
+        [TestMethod]
+        public void Expect_ClearsTheMatchedTextFromTheReadBuffer()
+        {
+            var shellStream = CreateShellStream();
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, _encoding.GetBytes("s3cr3t-before-the-prompt$ rest")));
+
+            Assert.AreEqual("s3cr3t-before-the-prompt$", shellStream.Expect("prompt$"));
+
+            CollectionAssert.AreEqual(_encoding.GetBytes(" rest"), NonZeroBytesOfReadBuffer(shellStream));
+        }
+
+        [TestMethod]
+        public void DataReceived_BufferShiftedOrGrown_LeavesNoStaleCopy()
+        {
+            var shellStream = CreateShellStream();
+            var first = new byte[_bufferSize - 10];
+            first.AsSpan().Fill((byte)'A');
+            var second = new byte[30];
+            second.AsSpan().Fill((byte)'B');
+            var third = new byte[2 * _bufferSize];
+            third.AsSpan().Fill((byte)'C');
+            var initialArray = ReadBuffer(shellStream).DangerousGetUnderlyingBuffer();
+            var destination = new byte[first.Length - 5];
+
+            // The unread bytes are shifted down to make room for the second block...
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, first));
+            Assert.AreEqual(destination.Length, shellStream.Read(destination, 0, destination.Length));
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, second));
+
+            Assert.AreSame(initialArray, ReadBuffer(shellStream).DangerousGetUnderlyingBuffer());
+            Assert.AreEqual(5 + second.Length, NonZeroBytesOfReadBuffer(shellStream).Length, "The bytes vacated by shifting still hold a copy.");
+
+            // ... and the third block does not fit: the buffer grows and the old array is abandoned.
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, third));
+
+            Assert.AreNotSame(initialArray, ReadBuffer(shellStream).DangerousGetUnderlyingBuffer());
+            Assert.IsTrue(initialArray.AsSpan().IndexOfAnyExcept((byte)0) < 0, "The abandoned array still holds a copy.");
+            Assert.AreEqual(5 + second.Length + third.Length, NonZeroBytesOfReadBuffer(shellStream).Length);
+        }
+
+        private static System.Net.ArrayBuffer ReadBuffer(ShellStream shellStream)
+        {
+            return (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_readBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(shellStream)!;
+        }
+
+        private static byte[] NonZeroBytesOfReadBuffer(ShellStream shellStream)
+        {
+            return Array.FindAll(ReadBuffer(shellStream).DangerousGetUnderlyingBuffer(), b => b != 0);
+        }
+
         private static bool IsWriteBufferClear(ShellStream shellStream)
         {
             var writeBuffer = (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(shellStream)!;

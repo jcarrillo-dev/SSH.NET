@@ -38,6 +38,66 @@ namespace Renci.SshNet.Tests.Classes.Common
         }
 
         [TestMethod]
+        public void Read_ClearsTheReadBytesFromTheBuffer()
+        {
+            var secret = System.Text.Encoding.ASCII.GetBytes("s3cr3t-output-of-a-command");
+            var destination = new byte[secret.Length];
+
+            using (var stream = new PipeStream())
+            {
+                stream.Write(secret, 0, secret.Length);
+
+                Assert.AreEqual(10, stream.Read(destination, 0, 10));
+                CollectionAssert.AreEqual(secret.AsSpan(10).ToArray(), NonZeroBytesOfBuffer(stream), "Only the unread bytes may remain in the buffer.");
+
+                Assert.AreEqual(secret.Length - 10, stream.Read(destination, 10, destination.Length - 10));
+                CollectionAssert.AreEqual(secret, destination);
+                Assert.AreEqual(0, NonZeroBytesOfBuffer(stream).Length, "The read bytes are still in the buffer.");
+            }
+        }
+
+        [TestMethod]
+        public void Write_BufferShiftedOrGrown_LeavesNoStaleCopy()
+        {
+            var first = new byte[1000];
+            first.AsSpan().Fill((byte)'A');
+            var second = new byte[100];
+            second.AsSpan().Fill((byte)'B');
+            var third = new byte[4000];
+            third.AsSpan().Fill((byte)'C');
+
+            using (var stream = new PipeStream())
+            {
+                var initialArray = Buffer(stream).DangerousGetUnderlyingBuffer();
+
+                // The unread bytes are shifted down to make room for the second block...
+                stream.Write(first, 0, first.Length);
+                Assert.AreEqual(990, stream.Read(new byte[990], 0, 990));
+                stream.Write(second, 0, second.Length);
+
+                Assert.AreSame(initialArray, Buffer(stream).DangerousGetUnderlyingBuffer());
+                Assert.AreEqual(10 + second.Length, NonZeroBytesOfBuffer(stream).Length, "The bytes vacated by shifting still hold a copy.");
+
+                // ... and the third block does not fit: the buffer grows and the old array is abandoned.
+                stream.Write(third, 0, third.Length);
+
+                Assert.AreNotSame(initialArray, Buffer(stream).DangerousGetUnderlyingBuffer());
+                Assert.IsTrue(initialArray.AsSpan().IndexOfAnyExcept((byte)0) < 0, "The abandoned array still holds a copy.");
+                Assert.AreEqual(10 + second.Length + third.Length, NonZeroBytesOfBuffer(stream).Length);
+            }
+        }
+
+        private static System.Net.ArrayBuffer Buffer(PipeStream stream)
+        {
+            return (System.Net.ArrayBuffer)typeof(PipeStream).GetField("_buffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(stream)!;
+        }
+
+        private static byte[] NonZeroBytesOfBuffer(PipeStream stream)
+        {
+            return Array.FindAll(Buffer(stream).DangerousGetUnderlyingBuffer(), b => b != 0);
+        }
+
+        [TestMethod]
         public void Test_PipeStream_Write_Read_Byte()
         {
             var testBuffer = new byte[1024];

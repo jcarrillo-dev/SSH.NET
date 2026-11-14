@@ -440,7 +440,7 @@ namespace Renci.SshNet
 
                         var returnText = GetString(readLength);
 
-                        _readBuffer.Discard(readLength);
+                        _readBuffer.DiscardAndClear(readLength);
 
                         return returnText;
                     }
@@ -533,7 +533,7 @@ namespace Renci.SshNet
                         {
                             var returnText = bufferText.Substring(0, match.Index + match.Length);
 #endif
-                            _readBuffer.Discard(_encoding.GetByteCount(returnText));
+                            _readBuffer.DiscardAndClear(_encoding.GetByteCount(returnText));
 
                             expectAction.Action(returnText);
 
@@ -709,7 +709,7 @@ namespace Renci.SshNet
                             // If there is \n before the \r, then return up to the \n
                             var returnText = GetString(indexOfLf);
 
-                            _readBuffer.Discard(indexOfLf + _lineFeedBytes.Length);
+                            _readBuffer.DiscardAndClear(indexOfLf + _lineFeedBytes.Length);
 
                             return returnText;
                         }
@@ -718,7 +718,7 @@ namespace Renci.SshNet
                             // If we have \r\n, then consume both
                             var returnText = GetString(indexOfCr);
 
-                            _readBuffer.Discard(indexOfCr + _carriageReturnBytes.Length + _lineFeedBytes.Length);
+                            _readBuffer.DiscardAndClear(indexOfCr + _carriageReturnBytes.Length + _lineFeedBytes.Length);
 
                             return returnText;
                         }
@@ -727,7 +727,7 @@ namespace Renci.SshNet
                             // Return up to the \r
                             var returnText = GetString(indexOfCr);
 
-                            _readBuffer.Discard(indexOfCr + _carriageReturnBytes.Length);
+                            _readBuffer.DiscardAndClear(indexOfCr + _carriageReturnBytes.Length);
 
                             return returnText;
                         }
@@ -741,7 +741,7 @@ namespace Renci.SshNet
                         {
                             var returnText = GetString(indexOfLf);
 
-                            _readBuffer.Discard(indexOfLf + _lineFeedBytes.Length);
+                            _readBuffer.DiscardAndClear(indexOfLf + _lineFeedBytes.Length);
 
                             return returnText;
                         }
@@ -753,7 +753,7 @@ namespace Renci.SshNet
                             ? null
                             : GetString(_readBuffer.ActiveLength);
 
-                        _readBuffer.Discard(_readBuffer.ActiveLength);
+                        _readBuffer.DiscardAndClear(_readBuffer.ActiveLength);
 
                         return lastLine;
                     }
@@ -803,7 +803,7 @@ namespace Renci.SshNet
             {
                 var text = GetString(_readBuffer.ActiveLength);
 
-                _readBuffer.Discard(_readBuffer.ActiveLength);
+                _readBuffer.DiscardAndClear(_readBuffer.ActiveLength);
 
                 return text;
             }
@@ -838,7 +838,7 @@ namespace Renci.SshNet
 
                 _readBuffer.ActiveReadOnlySpan.Slice(0, bytesRead).CopyTo(buffer);
 
-                _readBuffer.Discard(bytesRead);
+                _readBuffer.DiscardAndClear(bytesRead);
 
                 return bytesRead;
             }
@@ -1067,7 +1067,9 @@ namespace Renci.SshNet
         {
             lock (_sync)
             {
-                _readBuffer.EnsureAvailableSpace(e.Data.Count);
+                // Without stale copies: the read buffer lives as long as the stream, and what was read from it (or moved
+                // inside it) would otherwise stay until later output overwrote it.
+                _readBuffer.EnsureAvailableSpaceAndClear(e.Data.Count);
 
                 e.Data.AsSpan().CopyTo(_readBuffer.AvailableSpan);
 
