@@ -226,6 +226,13 @@ namespace Renci.SshNet
         private Socket _socket;
 
         private ArrayBuffer _receiveBuffer = new(4 * 1024);
+
+        /// <summary>
+        /// The bytes of <see cref="_receiveBuffer"/> that hold the last packet returned by <see cref="ReceiveMessage(Socket)"/>,
+        /// decrypted, until <see cref="ClearProcessedPacket"/> clears them. Only used on the message listener thread.
+        /// </summary>
+        private int _processedPacketOffset;
+        private int _processedPacketLength;
         private byte[] _sendBuffer = new byte[4 * 1024];
 
         /// <summary>
@@ -1421,7 +1428,9 @@ namespace Renci.SshNet
             {
                 var bytesNeeded = totalPacketLength - _receiveBuffer.ActiveLength;
 
-                _receiveBuffer.EnsureAvailableSpace(bytesNeeded);
+                // Without stale copies: the start of the packet may already be decrypted, and the array that is
+                // abandoned when the buffer grows would keep it.
+                _receiveBuffer.EnsureAvailableSpaceAndClear(bytesNeeded);
 
                 var bytesRead = TrySocketRead(
                     socket,
@@ -1541,9 +1550,31 @@ namespace Renci.SshNet
             // here might seem misguided. It is OK because Discard does not mutate the buffer
             // and it will not be touched again until the next call to ReceiveMessage, which will
             // only occur after the message has been fully processed.
+            // For the same reason the packet cannot be cleared here: the message listener clears
+            // it once the message has been processed (ClearProcessedPacket).
+            _processedPacketOffset = _receiveBuffer.ActiveStartOffset;
+            _processedPacketLength = totalPacketLength;
+
             _receiveBuffer.Discard(totalPacketLength);
 
             return message;
+        }
+
+        /// <summary>
+        /// Clears the bytes of the receive buffer that hold the last packet returned by <see cref="ReceiveMessage(Socket)"/>.
+        /// </summary>
+        /// <remarks>
+        /// The receive buffer lives as long as the session and the packets are decrypted in it: without this, the
+        /// payload of each message (what a command printed, the content of a file) would stay in it until later
+        /// packets overwrote that part of the buffer, and the end of a large transfer would stay for as long as
+        /// only small packets followed. It must be called when the message has been fully processed, because the
+        /// message references the buffer, and before the next call to <see cref="ReceiveMessage(Socket)"/>, which
+        /// may move the bytes of the buffer.
+        /// </remarks>
+        private void ClearProcessedPacket()
+        {
+            _receiveBuffer.DangerousGetUnderlyingBuffer().AsSpan(_processedPacketOffset, _processedPacketLength).Clear();
+            _processedPacketLength = 0;
         }
 
         private void TrySendDisconnect(DisconnectReason reasonCode, string message)
@@ -2140,7 +2171,14 @@ namespace Renci.SshNet
                     }
 
                     // process message
-                    message.Process(this);
+                    try
+                    {
+                        message.Process(this);
+                    }
+                    finally
+                    {
+                        ClearProcessedPacket();
+                    }
                 }
 
                 // connection with SSH server was closed or socket was disposed

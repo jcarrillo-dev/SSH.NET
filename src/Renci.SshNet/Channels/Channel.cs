@@ -784,6 +784,13 @@ namespace Renci.SshNet.Channels
                 {
                     OnChannelException(ex);
                 }
+                finally
+                {
+                    // Unlike the data of SSH_MSG_CHANNEL_DATA, which references the receive buffer of the session,
+                    // the extended data is a copy made for this message: once the handlers have taken what they
+                    // need (they copy it to their own stream), it would be abandoned with what the command wrote.
+                    Array.Clear(e.Message.Data, 0, e.Message.Data.Length);
+                }
             }
         }
 
