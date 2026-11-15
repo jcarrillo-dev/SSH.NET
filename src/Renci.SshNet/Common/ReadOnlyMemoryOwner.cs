@@ -68,7 +68,9 @@ namespace Renci.SshNet.Common
         {
             AssertValid();
 
-            _buffer.Discard(start);
+            // What was read from a remote file must not go back to the pool, where it would stay until the array is
+            // rented and overwritten: the consumed bytes are cleared here and the rest in Dispose.
+            _buffer.DiscardAndClear(start);
 
             if (_buffer.ActiveLength == 0)
             {
@@ -81,6 +83,8 @@ namespace Renci.SshNet.Common
         {
             AssertValid();
 
+            // ClearAndReturnBuffer only resets the offsets: the bytes that were not consumed are cleared first.
+            _buffer.ActiveSpan.Clear();
             _buffer.ClearAndReturnBuffer();
         }
     }

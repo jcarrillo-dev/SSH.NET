@@ -156,6 +156,110 @@ namespace Renci.SshNet.Tests.Classes.Sftp
             Assert.Throws<IOException>(() => s.Seek(offset, origin));
         }
 
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task Flush_ClearsTheSentBytesFromTheWriteBuffer(bool isAsync)
+        {
+            var sessionMock = new Mock<ISftpSession>();
+
+            sessionMock.Setup(s => s.CalculateOptimalWriteLength(It.IsAny<uint>(), It.IsAny<byte[]>())).Returns<uint, byte[]>((x, _) => x);
+            sessionMock.Setup(s => s.IsOpen).Returns(true);
+
+            var s = SftpFileStream.Open(sessionMock.Object, "file.txt", FileMode.Create, FileAccess.Write, bufferSize: 1024);
+            var secret = System.Text.Encoding.ASCII.GetBytes("s3cr3t-content-of-a-local-file");
+
+            s.Write(secret, 0, secret.Length);
+
+            CollectionAssert.AreEqual(secret, NonZeroBytesOfWriteBuffer(s));
+
+            if (isAsync)
+            {
+                await s.FlushAsync();
+            }
+            else
+            {
+                s.Flush();
+            }
+
+            Assert.AreEqual(0, NonZeroBytesOfWriteBuffer(s).Length, "The sent bytes are still in the write buffer.");
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task Dispose_ClearsTheBytesWrittenButNotSent(bool isAsync)
+        {
+            var sessionMock = new Mock<ISftpSession>();
+            var isOpen = true;
+
+            sessionMock.Setup(s => s.CalculateOptimalWriteLength(It.IsAny<uint>(), It.IsAny<byte[]>())).Returns<uint, byte[]>((x, _) => x);
+            sessionMock.Setup(s => s.IsOpen).Returns(() => isOpen);
+
+            var s = SftpFileStream.Open(sessionMock.Object, "file.txt", FileMode.Create, FileAccess.Write, bufferSize: 1024);
+            var secret = System.Text.Encoding.ASCII.GetBytes("s3cr3t-content-of-a-local-file");
+
+            s.Write(secret, 0, secret.Length);
+
+            // The channel was closed: Dispose cannot send what was written.
+            isOpen = false;
+
+            if (isAsync)
+            {
+                await s.DisposeAsync();
+            }
+            else
+            {
+                s.Dispose();
+            }
+
+            Assert.AreEqual(0, NonZeroBytesOfWriteBuffer(s).Length, "The bytes that were never sent are still in the write buffer after Dispose.");
+        }
+
+        [TestMethod]
+        public void Dispose_ReadAheadAnsweredAfterwards_ClearsAndReturnsItsBuffer()
+        {
+            var sessionMock = new Mock<ISftpSession>();
+            var lateAnswer = new TaskCompletionSource<ReadOnlyMemoryOwner>();
+
+            sessionMock.Setup(s => s.CalculateOptimalReadLength(It.IsAny<uint>())).Returns<uint>(x => x);
+            sessionMock.Setup(s => s.CalculateOptimalWriteLength(It.IsAny<uint>(), It.IsAny<byte[]>())).Returns<uint, byte[]>((x, _) => x);
+            sessionMock.Setup(s => s.IsOpen).Returns(true);
+            sessionMock.Setup(s => s.RequestReadAsync(It.IsAny<byte[]>(), It.IsAny<ulong>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                       .Returns<byte[], ulong, uint, CancellationToken>((_, offset, count, _) => offset < 2 * count
+                           ? Task.FromResult(CreateOwner(new byte[count]))
+                           : lateAnswer.Task);
+
+            var s = SftpFileStream.Open(sessionMock.Object, "file.txt", FileMode.Open, FileAccess.Read, bufferSize: 1024);
+
+            // The second read sends a read-ahead request that is not answered yet when the stream is disposed.
+            Assert.AreEqual(1024, s.Read(new byte[1024], 0, 1024));
+            Assert.AreEqual(1024, s.Read(new byte[1024], 0, 1024));
+            s.Dispose();
+
+            var secret = System.Text.Encoding.ASCII.GetBytes("s3cr3t-content-of-a-remote-file");
+            var owner = CreateOwner(secret);
+            var rentedArray = ((System.Net.ArrayBuffer)typeof(ReadOnlyMemoryOwner).GetField("_buffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(owner)!).DangerousGetUnderlyingBuffer();
+
+            lateAnswer.SetResult(owner);
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => rentedArray.AsSpan().IndexOfAnyExcept((byte)0) < 0, TimeSpan.FromSeconds(5)), "The answer that arrived after Dispose was left with the file data in it.");
+        }
+
+        private static ReadOnlyMemoryOwner CreateOwner(byte[] content)
+        {
+            var buffer = new System.Net.ArrayBuffer(content.Length, usePool: true);
+            content.CopyTo(buffer.AvailableSpan);
+            buffer.Commit(content.Length);
+            return new ReadOnlyMemoryOwner(buffer);
+        }
+
+        private static byte[] NonZeroBytesOfWriteBuffer(SftpFileStream stream)
+        {
+            var writeBuffer = (System.Net.ArrayBuffer)typeof(SftpFileStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(stream)!;
+            return Array.FindAll(writeBuffer.DangerousGetUnderlyingBuffer(), b => b != 0);
+        }
+
         private static void SetupRemoteSize(Mock<ISftpSession> sessionMock, long size)
         {
             sessionMock.Setup(s => s.RequestFStat(It.IsAny<byte[]>())).Returns(new SftpFileAttributes(
@@ -220,6 +324,12 @@ namespace Renci.SshNet.Tests.Classes.Sftp
                 .Setup(s => s.RequestReadAsync(It.IsAny<byte[]>(), It.IsAny<ulong>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
                 .Returns<byte[], ulong, uint, CancellationToken>((_, _, _, _) => Task.FromResult(new ReadOnlyMemoryOwner(new(0, usePool: true))));
 
+            // The sent bytes are copied when they are sent: the stream clears them from its write buffer afterwards.
+            byte[] sentData = null;
+            sessionMock
+                .Setup(s => s.RequestWrite(It.IsAny<byte[]>(), It.IsAny<ulong>(), It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<AutoResetEvent>()))
+                .Callback<byte[], ulong, byte[], int, int, AutoResetEvent>((_, _, data, offset, length, _) => sentData = data.AsSpan(offset, length).ToArray());
+
             SetupRemoteSize(sessionMock, 0);
 
             var s = SftpFileStream.Open(sessionMock.Object, "file.txt", FileMode.OpenOrCreate, FileAccess.ReadWrite, bufferSize: 1024);
@@ -245,7 +355,7 @@ namespace Renci.SshNet.Tests.Classes.Sftp
             // Whatever is called here should trigger the bytes to be sent
             flushAction(s);
 
-            VerifyRequestWrite(sessionMock, newData.Concat(newData2), serverOffset: 0);
+            VerifyRequestWrite(sessionMock, sentData, newData.Concat(newData2), serverOffset: 0);
         }
 
         [TestMethod]
@@ -326,22 +436,18 @@ namespace Renci.SshNet.Tests.Classes.Sftp
             s.Flush();
         }
 
-        private static void VerifyRequestWrite(Mock<ISftpSession> sessionMock, ReadOnlyMemory<byte> newData, int serverOffset)
+        private static void VerifyRequestWrite(Mock<ISftpSession> sessionMock, byte[] sentData, byte[] newData, int serverOffset)
         {
             sessionMock.Verify(s => s.RequestWrite(
                 /* handle: */         It.IsAny<byte[]>(),
                 /* serverOffset: */   (ulong)serverOffset,
-                /* data: */           It.Is<byte[]>(x => IndexOf(x, newData) >= 0),
+                /* data: */           It.IsAny<byte[]>(),
                 /* offset: */         It.IsAny<int>(),
                 /* length: */         newData.Length,
                 /* wait: */           It.IsAny<AutoResetEvent>()),
                 Times.Once);
-        }
 
-        private static int IndexOf(byte[] searchSpace, ReadOnlyMemory<byte> searchValue)
-        {
-            // Needed in a (non-local) function because expression lambdas can't contain spans
-            return searchSpace.AsSpan().IndexOf(searchValue.Span);
+            CollectionAssert.AreEqual(newData, sentData);
         }
     }
 }

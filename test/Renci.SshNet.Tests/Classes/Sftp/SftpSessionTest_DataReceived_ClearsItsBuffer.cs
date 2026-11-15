@@ -1,0 +1,172 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Moq;
+
+using Renci.SshNet.Channels;
+using Renci.SshNet.Common;
+using Renci.SshNet.Sftp;
+using Renci.SshNet.Tests.Common;
+
+namespace Renci.SshNet.Tests.Classes.Sftp
+{
+    /// <summary>
+    /// The buffer where the SFTP session assembles the packets that arrive split over several SSH messages lives
+    /// as long as the session: what was read from a file must not stay in it, nor in the arrays it abandons.
+    /// </summary>
+    [TestClass]
+    public class SftpSessionTest_DataReceived_ClearsItsBuffer
+    {
+        private const uint ProtocolVersion = 3;
+
+        private Mock<ISession> _sessionMock;
+        private Mock<IChannelSession> _channelSessionMock;
+        private SftpSession _sftpSession;
+        private byte[] _initialArray;
+
+        [TestInitialize]
+        public void Setup()
+        {
+            _sessionMock = new Mock<ISession>();
+            _sessionMock.Setup(p => p.SessionLoggerFactory).Returns(NullLoggerFactory.Instance);
+            _channelSessionMock = new Mock<IChannelSession>();
+            _sessionMock.Setup(p => p.CreateChannelSession()).Returns(_channelSessionMock.Object);
+            _channelSessionMock.Setup(p => p.SendSubsystemRequest("sftp")).Returns(true);
+            _channelSessionMock.Setup(p => p.IsOpen).Returns(true);
+
+            var sent = 0;
+            _channelSessionMock.Setup(p => p.SendData(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>()))
+                               .Callback(() =>
+                               {
+                                   // The version exchange and the request of the working directory of SftpSession.Connect().
+                                   switch (++sent)
+                                   {
+                                       case 1:
+                                           Receive(new SftpVersionResponseBuilder().WithVersion(ProtocolVersion).Build().GetBytes());
+                                           break;
+                                       case 2:
+                                           Receive(new SftpNameResponseBuilder().WithProtocolVersion(ProtocolVersion)
+                                                                                .WithResponseId(1)
+                                                                                .WithEncoding(Encoding.UTF8)
+                                                                                .WithFile("/ABC", SftpFileAttributesBuilder.Empty)
+                                                                                .Build()
+                                                                                .GetBytes());
+                                           break;
+                                   }
+                               });
+
+            _sftpSession = new SftpSession(_sessionMock.Object, 5000, Encoding.UTF8, new SftpResponseFactory());
+            _sftpSession.Connect();
+
+            _initialArray = BufferArray();
+        }
+
+        [TestCleanup]
+        public void Cleanup()
+        {
+            _sftpSession?.Dispose();
+        }
+
+        [TestMethod]
+        public void PacketsSplitOverSeveralMessages_LeaveNothingInTheBuffer()
+        {
+            // The requests get the ids 2 and 3 (1 was the working directory).
+            var readA = _sftpSession.RequestReadAsync(new byte[] { 1 }, 0, 20000, CancellationToken.None);
+            var readB = _sftpSession.RequestReadAsync(new byte[] { 1 }, 20000, 20000, CancellationToken.None);
+            var dataA = FileData(20000, (byte)'A');
+            var dataB = FileData(20000, (byte)'B');
+            var responseA = DataResponse(2, dataA);
+            var responseB = DataResponse(3, dataB);
+
+            // The start of A is buffered; then the rest of A arrives with the start of B, and A is read out of the
+            // buffer; the rest of B does not fit behind what is buffered, which is shifted down to make room.
+            Receive(responseA.AsSpan(0, 100).ToArray());
+            Receive(Concat(responseA.AsSpan(100), responseB.AsSpan(0, 5000)));
+            Receive(responseB.AsSpan(5000).ToArray());
+
+            using (var ownerA = Result(readA))
+            using (var ownerB = Result(readB))
+            {
+                CollectionAssert.AreEqual(dataA, ownerA.Span.ToArray());
+                CollectionAssert.AreEqual(dataB, ownerB.Span.ToArray());
+            }
+
+            Assert.AreSame(_initialArray, BufferArray(), "The buffer was not expected to grow in this test.");
+            Assert.AreEqual(0, CountNonZero(_initialArray), "The buffer still holds bytes of the packets that were read out of it.");
+        }
+
+        [TestMethod]
+        public void PacketLargerThanTheBuffer_LeavesNothingInTheAbandonedArray()
+        {
+            var read = _sftpSession.RequestReadAsync(new byte[] { 1 }, 0, 40000, CancellationToken.None);
+            var data = FileData(40000, (byte)'C');
+            var response = DataResponse(2, data);
+
+            // The start is buffered and the rest does not fit: the buffer grows and the old array is abandoned.
+            Receive(response.AsSpan(0, 100).ToArray());
+            Receive(response.AsSpan(100).ToArray());
+
+            using (var owner = Result(read))
+            {
+                CollectionAssert.AreEqual(data, owner.Span.ToArray());
+            }
+
+            Assert.AreNotSame(_initialArray, BufferArray(), "The buffer was expected to grow in this test.");
+            Assert.AreEqual(0, CountNonZero(_initialArray), "The abandoned array still holds the start of the packet.");
+            Assert.AreEqual(0, CountNonZero(BufferArray()), "The buffer still holds bytes of the packet that was read out of it.");
+        }
+
+        private void Receive(byte[] data)
+        {
+            _channelSessionMock.Raise(c => c.DataReceived += null, new ChannelDataEventArgs(0, data));
+        }
+
+        private static ReadOnlyMemoryOwner Result(Task<ReadOnlyMemoryOwner> read)
+        {
+            Assert.IsTrue(read.Wait(TimeSpan.FromSeconds(10)), "The read request was not answered.");
+            return read.Result;
+        }
+
+        private static byte[] FileData(int length, byte value)
+        {
+            var data = new byte[length];
+            data.AsSpan().Fill(value);
+            return data;
+        }
+
+        private static byte[] DataResponse(uint responseId, byte[] data)
+        {
+            return new SftpDataResponseBuilder().WithProtocolVersion(ProtocolVersion)
+                                                .WithResponseId(responseId)
+                                                .WithData(data)
+                                                .Build()
+                                                .GetBytes();
+        }
+
+        private static byte[] Concat(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second)
+        {
+            var result = new byte[first.Length + second.Length];
+            first.CopyTo(result);
+            second.CopyTo(result.AsSpan(first.Length));
+            return result;
+        }
+
+        private static int CountNonZero(byte[] array)
+        {
+            return array.Length - array.AsSpan().Count((byte)0);
+        }
+
+        private byte[] BufferArray()
+        {
+            var buffer = (System.Net.ArrayBuffer)typeof(SftpSession).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(_sftpSession)!;
+            return buffer.DangerousGetUnderlyingBuffer();
+        }
+    }
+}

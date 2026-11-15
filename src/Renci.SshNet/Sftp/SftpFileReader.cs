@@ -183,7 +183,24 @@ namespace Renci.SshNet.Sftp
                         }
                         else
                         {
-                            _ = request.Task.Exception;
+                            // The request may still be answered: the cancellation and the response race. Its buffer is
+                            // then cleared and returned to the pool like the others, instead of being abandoned with
+                            // the file data in it. Otherwise, the exception is observed.
+                            _ = request.Task.ContinueWith(
+                                static task =>
+                                {
+                                    if (task.IsCompletedSuccessfully)
+                                    {
+                                        task.GetAwaiter().GetResult().Dispose();
+                                    }
+                                    else
+                                    {
+                                        _ = task.Exception;
+                                    }
+                                },
+                                CancellationToken.None,
+                                TaskContinuationOptions.ExecuteSynchronously,
+                                TaskScheduler.Default);
                         }
                     }
 

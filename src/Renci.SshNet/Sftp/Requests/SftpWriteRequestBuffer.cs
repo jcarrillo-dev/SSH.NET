@@ -134,15 +134,23 @@ namespace Renci.SshNet.Sftp.Requests
 
         public void Dispose()
         {
+            var buffer = _buffer;
+
+            if (buffer is null)
+            {
+                return;
+            }
+
+            // The buffer holds file data: the whole array is cleared, because an upload reuses it for every request
+            // and the last one may be shorter than an earlier one. A pooled array would otherwise keep the data until
+            // it is rented and overwritten, and an array of its own until the memory is reused.
+            buffer.AsSpan().Clear();
+
             if (_usePool)
             {
-                var buffer = _buffer;
                 _buffer = null!;
 
-                if (buffer is not null)
-                {
-                    ArrayPool<byte>.Shared.Return(buffer);
-                }
+                ArrayPool<byte>.Shared.Return(buffer);
             }
         }
     }

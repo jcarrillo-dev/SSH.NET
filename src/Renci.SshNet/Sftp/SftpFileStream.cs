@@ -357,7 +357,8 @@ namespace Renci.SshNet.Sftp
                     writeLength,
                     wait);
 
-                _writeBuffer.Discard(writeLength);
+                // The write buffer lives as long as the stream: what was sent is not left in it.
+                _writeBuffer.DiscardAndClear(writeLength);
             }
         }
 
@@ -386,7 +387,7 @@ namespace Renci.SshNet.Sftp
                 writeLength,
                 cancellationToken).ConfigureAwait(false);
 
-            _writeBuffer.Discard(writeLength);
+            _writeBuffer.DiscardAndClear(writeLength);
         }
 
         private void InvalidateReads()
@@ -709,6 +710,7 @@ namespace Renci.SshNet.Sftp
             {
                 _disposed = true;
                 InvalidateReads();
+                ClearWriteBuffer();
                 base.Dispose(disposing);
             }
         }
@@ -748,8 +750,16 @@ namespace Renci.SshNet.Sftp
             {
                 _disposed = true;
                 InvalidateReads();
+                ClearWriteBuffer();
                 base.Dispose(disposing: false);
             }
+        }
+
+        // Bytes that were written but could not be sent (the flush failed or the channel was already closed) are never
+        // sent once the stream is disposed.
+        private void ClearWriteBuffer()
+        {
+            _writeBuffer.DiscardAndClear(_writeBuffer.ActiveLength);
         }
 
         private void ThrowIfNotSeekable()

@@ -300,8 +300,11 @@ namespace Renci.SshNet.Sftp
             }
 
             // The buffer already had some data. Append the new data and
-            // proceed with reading out packets.
-            _buffer.EnsureAvailableSpace(data.Count);
+            // proceed with reading out packets. Without stale copies: the buffer lives as long
+            // as the session, and what is moved inside it, abandoned when it grows or read out
+            // of it would otherwise stay until later packets overwrote it (it may be the
+            // content of a file).
+            _buffer.EnsureAvailableSpaceAndClear(data.Count);
             data.AsSpan().CopyTo(_buffer.AvailableSpan);
             _buffer.Commit(data.Count);
 
@@ -324,7 +327,7 @@ namespace Renci.SshNet.Sftp
                 // callees should make their own copy.
                 _ = TryLoadSftpMessage(data.Slice(4, packetLength));
 
-                _buffer.Discard(4 + packetLength);
+                _buffer.DiscardAndClear(4 + packetLength);
             }
         }
 
