@@ -1,4 +1,7 @@
 ﻿using System;
+#if NET
+using System.Reflection;
+#endif
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -135,27 +138,39 @@ namespace Renci.SshNet.Tests.Classes.Common
         {
             const int length = 64 * 1024;
 
-            var witness = PinnedArrayAssert.CreateWitness();
+            // The arrays that the pool keeps of this length are rented first: the next one is created now, after the
+            // witness, and not one that the pool kept from before.
+            var kept = new byte[RetainedCount(length)][];
 
-            // One more than the pool can hold of this length: the last one, at least, is created now.
-            var arrays = new byte[(PinnedArrayPool.MaximumRetainedBytesPerLength / length) + 1][];
-
-            for (var i = 0; i < arrays.Length; i++)
+            for (var i = 0; i < kept.Length; i++)
             {
-                arrays[i] = PinnedArrayPool.Rent(length);
+                kept[i] = PinnedArrayPool.Rent(length);
             }
+
+            var witness = PinnedArrayAssert.CreateWitness();
+            var array = PinnedArrayPool.Rent(length);
 
             try
             {
-                PinnedArrayAssert.IsPinned(arrays[arrays.Length - 1], witness, "The array is not pinned.");
+                Assert.AreEqual(0, RetainedCount(length), "The pool was expected to have no array of this length left.");
+                PinnedArrayAssert.IsPinned(array, witness, "The array is not pinned.");
             }
             finally
             {
-                foreach (var array in arrays)
+                PinnedArrayPool.Return(array);
+
+                foreach (var keptArray in kept)
                 {
-                    PinnedArrayPool.Return(array);
+                    PinnedArrayPool.Return(keptArray);
                 }
             }
+        }
+
+        private static int RetainedCount(int length)
+        {
+            var retained = (int[])typeof(PinnedArrayPool).GetField("Retained", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+
+            return retained[System.Numerics.BitOperations.Log2((uint)(length / PinnedArrayPool.MinimumLength))];
         }
 #endif
     }
