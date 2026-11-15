@@ -407,6 +407,35 @@ namespace Renci.SshNet.Tests.Classes
             CollectionAssert.AreEqual(secret, read);
         }
 
+#if NET
+        // What the terminal prints waits in the read buffer until it is read, and what is typed (it may be a password)
+        // in the write buffer until it is sent: if the garbage collector moved one of those arrays, the old copy would
+        // stay in the memory it leaves behind, out of reach of any clearing.
+        [TestMethod]
+        public void Buffers_ArePinned()
+        {
+            var witness = PinnedArrayAssert.CreateWitness();
+            var shellStream = CreateShellStream();
+            var writeBuffer = (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(shellStream)!;
+
+            PinnedArrayAssert.IsPinned(ReadBuffer(shellStream).DangerousGetUnderlyingBuffer(), witness, "The read buffer is not pinned.");
+            PinnedArrayAssert.IsPinned(writeBuffer.DangerousGetUnderlyingBuffer(), witness, "The write buffer is not pinned.");
+        }
+
+        [TestMethod]
+        public void DataReceived_ReadBufferGrown_IsPinned()
+        {
+            var witness = PinnedArrayAssert.CreateWitness();
+            var shellStream = CreateShellStream();
+            var initialArray = ReadBuffer(shellStream).DangerousGetUnderlyingBuffer();
+
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, new byte[(_bufferSize * 2) + 10]));
+
+            Assert.AreNotSame(initialArray, ReadBuffer(shellStream).DangerousGetUnderlyingBuffer(), "The read buffer was expected to grow in this test.");
+            PinnedArrayAssert.IsPinned(ReadBuffer(shellStream).DangerousGetUnderlyingBuffer(), witness, "The array of the read buffer after it grew is not pinned.");
+        }
+#endif
+
         private static System.Net.ArrayBuffer ReadBuffer(ShellStream shellStream)
         {
             return (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_readBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(shellStream)!;

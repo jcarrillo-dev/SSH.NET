@@ -1,8 +1,9 @@
 ﻿#nullable enable
 using System;
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
+
+using Renci.SshNet.Common;
 
 namespace Renci.SshNet.Sftp.Requests
 {
@@ -39,9 +40,11 @@ namespace Renci.SshNet.Sftp.Requests
 
             _usePool = usePool;
 
+            // The file data of each request waits here until it is sent: the array is one that the garbage collector
+            // does not move, so that no copy of the data can be left behind where clearing does not reach.
             _buffer = usePool
-                ? ArrayPool<byte>.Shared.Rent(totalCapacity)
-                : new byte[totalCapacity];
+                ? PinnedArrayPool.Rent(totalCapacity)
+                : PinnedArrayPool.Allocate(totalCapacity);
 
             _buffer[MessageTypeOffset] = (byte)SftpMessageTypes.Write;
 
@@ -150,7 +153,7 @@ namespace Renci.SshNet.Sftp.Requests
             {
                 _buffer = null!;
 
-                ArrayPool<byte>.Shared.Return(buffer);
+                PinnedArrayPool.Return(buffer);
             }
         }
     }

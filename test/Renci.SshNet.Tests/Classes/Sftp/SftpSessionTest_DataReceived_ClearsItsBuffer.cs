@@ -30,10 +30,17 @@ namespace Renci.SshNet.Tests.Classes.Sftp
         private Mock<IChannelSession> _channelSessionMock;
         private SftpSession _sftpSession;
         private byte[] _initialArray;
+#if NET
+        private byte[] _witness;
+#endif
 
         [TestInitialize]
         public void Setup()
         {
+#if NET
+            _witness = PinnedArrayAssert.CreateWitness();
+#endif
+
             _sessionMock = new Mock<ISession>();
             _sessionMock.Setup(p => p.SessionLoggerFactory).Returns(NullLoggerFactory.Instance);
             _channelSessionMock = new Mock<IChannelSession>();
@@ -122,6 +129,48 @@ namespace Renci.SshNet.Tests.Classes.Sftp
             Assert.AreEqual(0, CountNonZero(_initialArray), "The abandoned array still holds the start of the packet.");
             Assert.AreEqual(0, CountNonZero(BufferArray()), "The buffer still holds bytes of the packet that was read out of it.");
         }
+
+#if NET
+        // The packets with what is read from a file are assembled in this buffer: if the garbage collector moved the
+        // array, the old copy would stay in the memory it leaves behind, out of reach of any clearing.
+        [TestMethod]
+        public void Buffer_IsPinned()
+        {
+            PinnedArrayAssert.IsPinned(_initialArray, _witness, "The buffer is not pinned.");
+        }
+
+        [TestMethod]
+        public void PacketLargerThanTheBuffer_GrownBufferIsPinned()
+        {
+            var read = _sftpSession.RequestReadAsync(new byte[] { 1 }, 0, 40000, CancellationToken.None);
+            var response = DataResponse(2, FileData(40000, (byte)'C'));
+
+            Receive(response.AsSpan(0, 100).ToArray());
+            Receive(response.AsSpan(100).ToArray());
+
+            using (var owner = Result(read))
+            {
+                Assert.AreEqual(40000, owner.Length);
+            }
+
+            Assert.AreNotSame(_initialArray, BufferArray(), "The buffer was expected to grow in this test.");
+            PinnedArrayAssert.IsPinned(BufferArray(), _witness, "The array of the buffer after it grew is not pinned.");
+        }
+
+        [TestMethod]
+        public void RequestReadAsync_TheArrayOfTheAnswerIsPinned()
+        {
+            var read = _sftpSession.RequestReadAsync(new byte[] { 1 }, 0, 20000, CancellationToken.None);
+
+            Receive(DataResponse(2, FileData(20000, (byte)'D')));
+
+            using (var owner = Result(read))
+            {
+                Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray<byte>(((System.Buffers.IMemoryOwner<byte>)owner).Memory, out var segment));
+                PinnedArrayAssert.IsPinned(segment.Array, _witness, "The array with the bytes read from the file is not pinned.");
+            }
+        }
+#endif
 
         private void Receive(byte[] data)
         {

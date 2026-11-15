@@ -254,6 +254,25 @@ namespace Renci.SshNet.Tests.Classes.Sftp
             return new ReadOnlyMemoryOwner(buffer);
         }
 
+#if NET
+        // What is written to the file waits in this buffer until it is sent: if the garbage collector moved the array,
+        // the old copy would stay in the memory it leaves behind, out of reach of any clearing.
+        [TestMethod]
+        public void WriteBuffer_IsPinned()
+        {
+            var witness = Renci.SshNet.Tests.Common.PinnedArrayAssert.CreateWitness();
+            var sessionMock = new Mock<ISftpSession>();
+
+            sessionMock.Setup(s => s.CalculateOptimalWriteLength(It.IsAny<uint>(), It.IsAny<byte[]>())).Returns<uint, byte[]>((x, _) => x);
+            sessionMock.Setup(s => s.IsOpen).Returns(true);
+
+            var s = SftpFileStream.Open(sessionMock.Object, "file.txt", FileMode.Create, FileAccess.Write, bufferSize: 1024);
+            var writeBuffer = (System.Net.ArrayBuffer)typeof(SftpFileStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(s)!;
+
+            Renci.SshNet.Tests.Common.PinnedArrayAssert.IsPinned(writeBuffer.DangerousGetUnderlyingBuffer(), witness, "The write buffer is not pinned.");
+        }
+#endif
+
         private static byte[] NonZeroBytesOfWriteBuffer(SftpFileStream stream)
         {
             var writeBuffer = (System.Net.ArrayBuffer)typeof(SftpFileStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(stream)!;

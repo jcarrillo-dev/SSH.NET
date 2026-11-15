@@ -225,6 +225,9 @@ namespace Renci.SshNet
         /// </summary>
         private Socket _socket;
 
+        // The packets are decrypted in the receive buffer and written to the send buffer before they are encrypted in
+        // place: their arrays are ones that the garbage collector does not move (the arrays of an ArrayBuffer always
+        // are), so that no copy of a packet in the clear can be left behind where clearing does not reach.
         private ArrayBuffer _receiveBuffer = new(4 * 1024);
 
         /// <summary>
@@ -233,7 +236,7 @@ namespace Renci.SshNet
         /// </summary>
         private int _processedPacketOffset;
         private int _processedPacketLength;
-        private byte[] _sendBuffer = new byte[4 * 1024];
+        private byte[] _sendBuffer = PinnedArrayPool.Allocate(4 * 1024);
 
         /// <summary>
         /// Gets the session semaphore that controls session channels.

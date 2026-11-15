@@ -1,14 +1,18 @@
 ﻿#pragma warning disable
 // Copied verbatim from https://github.com/dotnet/runtime/blob/d2650b6ae7023a2d9d2c74c56116f1f18472ab04/src/libraries/Common/src/System/Net/ArrayBuffer.cs
-// except for DiscardAndClear and EnsureAvailableSpaceAndClear, which are not in dotnet/runtime.
+// except for DiscardAndClear and EnsureAvailableSpaceAndClear, which are not in dotnet/runtime, and for where the arrays
+// come from: every buffer of this library that uses this struct holds channel or file data in the clear, so its arrays are
+// ones that the garbage collector does not move (PinnedArrayPool): created to stay with the buffer, or rented and returned
+// (cleared) when usePool is set, in place of ArrayPool<byte>.Shared.
 
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+
+using Renci.SshNet.Common;
 
 namespace System.Net
 {
@@ -46,7 +50,7 @@ namespace System.Net
             _usePool = usePool;
             _bytes = initialSize == 0
                 ? Array.Empty<byte>()
-                : usePool ? ArrayPool<byte>.Shared.Rent(initialSize) : new byte[initialSize];
+                : usePool ? PinnedArrayPool.Rent(initialSize) : PinnedArrayPool.Allocate(initialSize);
             _activeStart = 0;
             _availableStart = 0;
         }
@@ -126,12 +130,11 @@ namespace System.Net
         }
 
         // Not in dotnet/runtime. Like EnsureAvailableSpace, but leaves no stale copy of the active bytes: it clears the
-        // bytes vacated when they are shifted down and the old array when a larger one replaces it. Not for pooled
-        // buffers (the old array is returned to the pool before it could be cleared here).
+        // bytes vacated when they are shifted down and the old array when a larger one replaces it. A pooled buffer has
+        // already returned the old array by then, and the pool cleared it: it must not be touched here, because another
+        // owner may have rented it.
         public void EnsureAvailableSpaceAndClear(int byteCount)
         {
-            Debug.Assert(!_usePool);
-
             if (byteCount <= AvailableLength)
             {
                 return;
@@ -146,7 +149,7 @@ namespace System.Net
             {
                 new Span<byte>(oldBytes, _availableStart, oldAvailableStart - _availableStart).Clear();
             }
-            else
+            else if (!_usePool)
             {
                 new Span<byte>(oldBytes, 0, oldAvailableStart).Clear();
             }
@@ -175,7 +178,7 @@ namespace System.Net
             if (_bytes.Length == 0)
             {
                 Debug.Assert(_usePool && _activeStart == 0 && _availableStart == 0);
-                _bytes = ArrayPool<byte>.Shared.Rent(byteCount);
+                _bytes = PinnedArrayPool.Rent(byteCount);
                 return;
             }
 
@@ -201,8 +204,8 @@ namespace System.Net
             int newSize = Math.Max(desiredSize, (int)Math.Min(ArrayMaxLength, 2 * (uint)_bytes.Length));
 
             byte[] newBytes = _usePool ?
-                ArrayPool<byte>.Shared.Rent(newSize) :
-                new byte[newSize];
+                PinnedArrayPool.Rent(newSize) :
+                PinnedArrayPool.Allocate(newSize);
             byte[] oldBytes = _bytes;
 
             if (ActiveLength != 0)
@@ -230,7 +233,7 @@ namespace System.Net
             // The buffer may be Array.Empty<byte>()
             if (_usePool && buffer.Length > 0)
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                PinnedArrayPool.Return(buffer);
             }
         }
     }

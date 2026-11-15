@@ -15,7 +15,10 @@ namespace Renci.SshNet.Common
     {
         private readonly object _sync = new object();
 
-        private System.Net.ArrayBuffer _buffer = new(1024);
+        // What a command prints waits here until it is read. The array is rented from the pool of arrays that the garbage
+        // collector does not move (a moved array would leave its old copy behind, out of reach of any clearing), because
+        // every command creates its streams; DisposeAndClear returns it.
+        private System.Net.ArrayBuffer _buffer = new(1024, usePool: true);
         private bool _disposed;
 
         /// <summary>
@@ -258,6 +261,10 @@ namespace Renci.SshNet.Common
             lock (_sync)
             {
                 _buffer.DiscardAndClear(_buffer.ActiveLength);
+
+                // Nothing is written (the stream is disposed) nor left to read: the array goes back to its pool, and
+                // the buffer stays usable, empty, for the reads that may still come.
+                _buffer.ClearAndReturnBuffer();
             }
         }
 

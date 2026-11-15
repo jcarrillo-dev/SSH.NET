@@ -87,6 +87,101 @@ namespace Renci.SshNet.Tests.Classes.Common
             }
         }
 
+#if NET
+        // What a command prints waits in this buffer until it is read: if the garbage collector moved the array, the
+        // old copy would stay in the memory it leaves behind, out of reach of any clearing.
+        [TestMethod]
+        public void Buffer_IsPinned()
+        {
+            var witness = PinnedArrayAssert.CreateWitness();
+
+            using (var stream = new PipeStream())
+            {
+                PinnedArrayAssert.IsPinned(Buffer(stream).DangerousGetUnderlyingBuffer(), witness, "The buffer is not pinned.");
+            }
+        }
+
+        [TestMethod]
+        public void Write_BufferGrown_IsPinned()
+        {
+            var witness = PinnedArrayAssert.CreateWitness();
+
+            using (var stream = new PipeStream())
+            {
+                var initialArray = Buffer(stream).DangerousGetUnderlyingBuffer();
+
+                stream.Write(new byte[5000], 0, 5000);
+
+                Assert.AreNotSame(initialArray, Buffer(stream).DangerousGetUnderlyingBuffer(), "The buffer was expected to grow in this test.");
+                PinnedArrayAssert.IsPinned(Buffer(stream).DangerousGetUnderlyingBuffer(), witness, "The array of the buffer after it grew is not pinned.");
+            }
+        }
+#endif
+
+        [TestMethod]
+        public void DisposeAndClear_ReturnsTheClearedArrayToThePool()
+        {
+            var stream = new PipeStream();
+            var secret = System.Text.Encoding.ASCII.GetBytes("s3cr3t-output-of-a-command");
+
+            stream.Write(secret, 0, secret.Length);
+
+            var array = Buffer(stream).DangerousGetUnderlyingBuffer();
+
+            stream.DisposeAndClear();
+
+            Assert.IsTrue(array.AsSpan().IndexOfAnyExcept((byte)0) < 0, "The array went back to the pool with the unread bytes in it.");
+            Assert.AreEqual(0, Buffer(stream).DangerousGetUnderlyingBuffer().Length, "The stream still holds the array that it returned to the pool.");
+
+            // The pool hands out the array that was returned last.
+            var rented = PinnedArrayPool.Rent(array.Length);
+
+            Assert.AreSame(array, rented, "The array was not returned to the pool.");
+
+            PinnedArrayPool.Return(rented);
+
+            // The stream stays usable: there is nothing left to read, and a second call returns nothing twice.
+            Assert.AreEqual(0, stream.Length);
+            Assert.AreEqual(0, stream.Read(new byte[16], 0, 16));
+
+            stream.DisposeAndClear();
+
+            var rentedAgain = PinnedArrayPool.Rent(array.Length);
+            var another = PinnedArrayPool.Rent(array.Length);
+
+            Assert.AreNotSame(rentedAgain, another, "The same array was returned to the pool twice.");
+
+            PinnedArrayPool.Return(another);
+            PinnedArrayPool.Return(rentedAgain);
+        }
+
+        [TestMethod]
+        public void Write_BufferGrown_ReturnsTheClearedOldArrayToThePool()
+        {
+            using (var stream = new PipeStream())
+            {
+                var initialArray = Buffer(stream).DangerousGetUnderlyingBuffer();
+                var secret = new byte[1000];
+                secret.AsSpan().Fill((byte)'A');
+
+                stream.Write(secret, 0, secret.Length);
+                stream.Write(secret, 0, secret.Length);
+
+                Assert.AreNotSame(initialArray, Buffer(stream).DangerousGetUnderlyingBuffer(), "The buffer was expected to grow in this test.");
+                Assert.IsTrue(initialArray.AsSpan().IndexOfAnyExcept((byte)0) < 0, "The old array went back to the pool with a copy of the bytes.");
+
+                var rented = PinnedArrayPool.Rent(initialArray.Length);
+
+                Assert.AreSame(initialArray, rented, "The old array was not returned to the pool.");
+
+                PinnedArrayPool.Return(rented);
+
+                var read = new byte[2000];
+                Assert.AreEqual(2000, stream.Read(read, 0, read.Length));
+                Assert.IsTrue(read.AsSpan().IndexOfAnyExcept((byte)'A') < 0);
+            }
+        }
+
         private static System.Net.ArrayBuffer Buffer(PipeStream stream)
         {
             return (System.Net.ArrayBuffer)typeof(PipeStream).GetField("_buffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(stream)!;

@@ -89,7 +89,10 @@ namespace Renci.SshNet.Messages
 
             if (buffer.Length < bytesRequired)
             {
-                Array.Resize(ref buffer, Math.Max(bytesRequired, 2 * buffer.Length));
+                // The packet is written to this buffer in the clear before it is encrypted in place: like the buffer
+                // it replaces, the new array is one that the garbage collector does not move, so that no copy of the
+                // packet in the clear can be left behind. Nothing is copied: the previous packet was already sent.
+                buffer = PinnedArrayPool.Allocate(Math.Max(bytesRequired, 2 * buffer.Length));
             }
 
             using (var sshDataStream = new SshDataStream(buffer))

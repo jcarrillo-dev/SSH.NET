@@ -42,6 +42,21 @@ namespace Renci.SshNet.Tests.Classes.Common
             Assert.IsTrue(rentedArray.AsSpan().IndexOfAnyExcept((byte)0) < 0, "The array went back to the pool with the unconsumed bytes in it.");
         }
 
+#if NET
+        // The bytes read from a file wait in this array until they are consumed: if the garbage collector moved it, the
+        // old copy would stay in the memory it leaves behind, out of reach of any clearing.
+        [TestMethod]
+        public void TheArray_IsPinned()
+        {
+            var witness = Renci.SshNet.Tests.Common.PinnedArrayAssert.CreateWitness();
+            var owner = CreateOwner(new byte[40000]);
+
+            Renci.SshNet.Tests.Common.PinnedArrayAssert.IsPinned(UnderlyingArray(owner), witness, "The array is not pinned.");
+
+            owner.Dispose();
+        }
+#endif
+
         private static ReadOnlyMemoryOwner CreateOwner(byte[] content)
         {
             var buffer = new System.Net.ArrayBuffer(content.Length, usePool: true);
