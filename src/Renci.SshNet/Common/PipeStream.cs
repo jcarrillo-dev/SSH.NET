@@ -243,6 +243,25 @@ namespace Renci.SshNet.Common
         }
 
         /// <summary>
+        /// Disposes the stream and clears the bytes that were written to it and never read.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="Stream.Dispose()"/> marks the end of the data and leaves what was not read yet readable. This is
+        /// for the owner that discards the stream for good: afterwards there is nothing left to read, and what
+        /// nobody read (it may be the content of a file) does not stay in the buffer until the memory is reused.
+        /// </remarks>
+        internal void DisposeAndClear()
+        {
+            // First disposed, so that nothing can be written after the buffer is cleared.
+            Dispose();
+
+            lock (_sync)
+            {
+                _buffer.DiscardAndClear(_buffer.ActiveLength);
+            }
+        }
+
+        /// <summary>
         /// Gets a value indicating whether the current stream supports reading.
         /// </summary>
         /// <value>

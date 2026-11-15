@@ -261,8 +261,7 @@ namespace Renci.SshNet
 
                 UnsubscribeFromChannelEvents(dispose: true);
 
-                OutputStream.Dispose();
-                ExtendedOutputStream.Dispose();
+                DiscardOutputStreams();
 
                 // Initialise output streams. We already initialised them for the first
                 // execution in the constructor (to allow passing them around before execution)
@@ -641,6 +640,20 @@ namespace Renci.SshNet
         }
 
         /// <summary>
+        /// Disposes the output streams and clears what was not read from them.
+        /// </summary>
+        /// <remarks>
+        /// When the command ends its streams are only disposed, to signal the end of the output, and what was not
+        /// read yet can still be read. Here the command is disposed or executed again: the output that nobody read
+        /// is discarded for good, and it must not stay in the buffers of the streams.
+        /// </remarks>
+        private void DiscardOutputStreams()
+        {
+            ((PipeStream)OutputStream).DisposeAndClear();
+            ((PipeStream)ExtendedOutputStream).DisposeAndClear();
+        }
+
+        /// <summary>
         /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.
         /// </summary>
         public void Dispose()
@@ -674,8 +687,7 @@ namespace Renci.SshNet
                 _inputStream?.Dispose();
                 _inputStream = null;
 
-                OutputStream.Dispose();
-                ExtendedOutputStream.Dispose();
+                DiscardOutputStreams();
 
                 _tokenRegistration.Dispose();
                 _tokenRegistration = default;

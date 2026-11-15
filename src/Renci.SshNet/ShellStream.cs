@@ -1037,6 +1037,25 @@ namespace Renci.SshNet
             base.Dispose(disposing);
         }
 
+        /// <summary>
+        /// Disposes the stream and clears the bytes that were received and never read.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="Stream.Dispose()"/> closes the channel and leaves what was not read yet readable. This is for
+        /// the owner that will not read from the stream anymore: afterwards there is nothing left to read, and what
+        /// the terminal printed and nobody read does not stay in the read buffer until the memory is reused.
+        /// </remarks>
+        public void DisposeAndClear()
+        {
+            // First disposed: closing the channel may still deliver data, and nothing is delivered afterwards.
+            Dispose();
+
+            lock (_sync)
+            {
+                _readBuffer.DiscardAndClear(_readBuffer.ActiveLength);
+            }
+        }
+
         private void Session_ErrorOccurred(object? sender, ExceptionEventArgs e)
         {
             ErrorOccurred?.Invoke(this, e);

@@ -331,6 +331,82 @@ namespace Renci.SshNet.Tests.Classes
             Assert.AreEqual(5 + second.Length + third.Length, NonZeroBytesOfReadBuffer(shellStream).Length);
         }
 
+        [TestMethod]
+        public void DisposeAndClear_ClearsTheBytesReceivedButNotRead()
+        {
+            var shellStream = CreateShellStream();
+            _channelSessionMock.Setup(p => p.Dispose());
+            var secret = _encoding.GetBytes("s3cr3t-output-that-nobody-read");
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, secret));
+
+            Assert.AreEqual(10, shellStream.Read(new byte[10], 0, 10));
+            CollectionAssert.AreEqual(secret.AsSpan(10).ToArray(), NonZeroBytesOfReadBuffer(shellStream));
+
+            shellStream.DisposeAndClear();
+
+            Assert.AreEqual(0, NonZeroBytesOfReadBuffer(shellStream).Length, "The unread bytes are still in the read buffer.");
+            Assert.AreEqual(0, shellStream.Read(new byte[16], 0, 16));
+            _channelSessionMock.Verify(p => p.Dispose(), Times.Once);
+        }
+
+        [TestMethod]
+        public void DisposeAndClear_DataReceivedWhileChannelIsClosing_IsClearedToo()
+        {
+            EventHandler<ChannelDataEventArgs> dataReceived = null;
+            _ = _channelSessionMock.SetupAdd(p => p.DataReceived += It.IsAny<EventHandler<ChannelDataEventArgs>>())
+                                   .Callback<EventHandler<ChannelDataEventArgs>>(handler => dataReceived = handler);
+            _ = _channelSessionMock.SetupRemove(p => p.DataReceived -= It.IsAny<EventHandler<ChannelDataEventArgs>>());
+
+            var shellStream = CreateShellStream();
+            var secret = _encoding.GetBytes("s3cr3t-output-that-nobody-read");
+
+            // Closing the channel may still deliver data that was received before the event handler was removed.
+            _ = _channelSessionMock.Setup(p => p.Dispose())
+                                   .Callback(() => dataReceived(_channelSessionMock.Object, new ChannelDataEventArgs(5, secret)));
+
+            shellStream.DisposeAndClear();
+
+            Assert.AreEqual(0, NonZeroBytesOfReadBuffer(shellStream).Length, "The bytes delivered while the channel was closing are still in the read buffer.");
+        }
+
+        [TestMethod]
+        public void DisposeAndClear_AfterTheChannelWasClosed_ClearsTheBytesReceivedButNotRead()
+        {
+            var shellStream = CreateShellStream();
+            _channelSessionMock.Setup(p => p.Dispose());
+            var secret = _encoding.GetBytes("s3cr3t-output-that-nobody-read");
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, secret));
+
+            // The server closed the channel: what it sent before can still be read.
+            _channelSessionMock.Raise(p => p.Closed += null, new ChannelEventArgs(5));
+
+            var read = new byte[10];
+            Assert.AreEqual(10, shellStream.Read(read, 0, 10));
+            CollectionAssert.AreEqual(secret.AsSpan(0, 10).ToArray(), read);
+            CollectionAssert.AreEqual(secret.AsSpan(10).ToArray(), NonZeroBytesOfReadBuffer(shellStream));
+
+            // ... until the owner discards it.
+            shellStream.DisposeAndClear();
+
+            Assert.AreEqual(0, NonZeroBytesOfReadBuffer(shellStream).Length, "The unread bytes are still in the read buffer.");
+            _channelSessionMock.Verify(p => p.Dispose(), Times.Once);
+        }
+
+        [TestMethod]
+        public void Dispose_KeepsTheBytesReceivedButNotReadReadable()
+        {
+            var shellStream = CreateShellStream();
+            _channelSessionMock.Setup(p => p.Dispose());
+            var secret = _encoding.GetBytes("s3cr3t-output-that-nobody-read");
+            _channelSessionMock.Raise(p => p.DataReceived += null, new ChannelDataEventArgs(5, secret));
+
+            shellStream.Dispose();
+
+            var read = new byte[secret.Length];
+            Assert.AreEqual(secret.Length, shellStream.Read(read, 0, read.Length));
+            CollectionAssert.AreEqual(secret, read);
+        }
+
         private static System.Net.ArrayBuffer ReadBuffer(ShellStream shellStream)
         {
             return (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_readBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(shellStream)!;
