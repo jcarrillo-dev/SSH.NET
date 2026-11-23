@@ -58,6 +58,59 @@ namespace Renci.SshNet.Tests.Classes.Common
         }
 
         [TestMethod]
+        public async Task ReadAsync_DataAvailable_ClearsTheReadBytesFromTheBuffer()
+        {
+            var secret = System.Text.Encoding.ASCII.GetBytes("s3cr3t-output-of-a-command");
+            var destination = new byte[secret.Length];
+
+            using (var stream = new PipeStream())
+            {
+                stream.Write(secret, 0, secret.Length);
+
+                // With data available the read completes without waiting, on a path of its own.
+                var read = stream.ReadAsync(destination, 0, 10, CancellationToken.None);
+
+                Assert.IsTrue(read.IsCompleted);
+                Assert.AreEqual(10, await read);
+                CollectionAssert.AreEqual(secret.AsSpan(10).ToArray(), NonZeroBytesOfBuffer(stream), "Only the unread bytes may remain in the buffer.");
+
+                read = stream.ReadAsync(destination, 10, destination.Length - 10, CancellationToken.None);
+
+                Assert.IsTrue(read.IsCompleted);
+                Assert.AreEqual(secret.Length - 10, await read);
+                CollectionAssert.AreEqual(secret, destination);
+                Assert.AreEqual(0, NonZeroBytesOfBuffer(stream).Length, "The read bytes are still in the buffer.");
+            }
+        }
+
+#if NET
+        [TestMethod]
+        public async Task ReadAsync_Memory_DataAvailable_ClearsTheReadBytesFromTheBuffer()
+        {
+            var secret = System.Text.Encoding.ASCII.GetBytes("s3cr3t-output-of-a-command");
+            var destination = new byte[secret.Length];
+
+            using (var stream = new PipeStream())
+            {
+                stream.Write(secret, 0, secret.Length);
+
+                var read = stream.ReadAsync(destination.AsMemory(0, 10));
+
+                Assert.IsTrue(read.IsCompletedSuccessfully);
+                Assert.AreEqual(10, await read);
+                CollectionAssert.AreEqual(secret.AsSpan(10).ToArray(), NonZeroBytesOfBuffer(stream), "Only the unread bytes may remain in the buffer.");
+
+                var readRest = stream.ReadAsync(destination.AsMemory(10));
+
+                Assert.IsTrue(readRest.IsCompletedSuccessfully);
+                Assert.AreEqual(secret.Length - 10, await readRest);
+                CollectionAssert.AreEqual(secret, destination);
+                Assert.AreEqual(0, NonZeroBytesOfBuffer(stream).Length, "The read bytes are still in the buffer.");
+            }
+        }
+#endif
+
+        [TestMethod]
         public void Write_BufferShiftedOrGrown_LeavesNoStaleCopy()
         {
             var first = new byte[1000];
