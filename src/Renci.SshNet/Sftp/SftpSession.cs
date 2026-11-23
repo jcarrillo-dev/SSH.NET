@@ -102,68 +102,27 @@ namespace Renci.SshNet.Sftp
         /// <inheritdoc/>
         public string GetCanonicalPath(string path)
         {
-            var fullPath = GetFullRemotePath(path);
-
-            var canonizedPath = string.Empty;
-
-            var realPathFiles = RequestRealPath(fullPath, nullOnError: true);
-
-            if (realPathFiles != null)
-            {
-                canonizedPath = realPathFiles[0].Key;
-            }
-
-            if (!string.IsNullOrEmpty(canonizedPath))
-            {
-                return canonizedPath;
-            }
-
-            // Check for special cases
-            if (fullPath.EndsWith("/.", StringComparison.OrdinalIgnoreCase) ||
-                fullPath.EndsWith("/..", StringComparison.OrdinalIgnoreCase) ||
-                fullPath.Equals("/", StringComparison.OrdinalIgnoreCase) ||
-                fullPath.IndexOf('/', StringComparison.OrdinalIgnoreCase) < 0)
-            {
-                return fullPath;
-            }
-
-            var pathParts = fullPath.Split('/');
-
-            var partialFullPath = string.Join('/', pathParts, 0, pathParts.Length - 1);
-
-            if (string.IsNullOrEmpty(partialFullPath))
-            {
-                partialFullPath = "/";
-            }
-
-            realPathFiles = RequestRealPath(partialFullPath, nullOnError: true);
-
-            if (realPathFiles != null)
-            {
-                canonizedPath = realPathFiles[0].Key;
-            }
-
-            if (string.IsNullOrEmpty(canonizedPath))
-            {
-                return fullPath;
-            }
-
-            var slash = string.Empty;
-            if (canonizedPath[canonizedPath.Length - 1] != '/')
-            {
-                slash = "/";
-            }
-
-            return string.Format(CultureInfo.InvariantCulture, "{0}{1}{2}", canonizedPath, slash, pathParts[pathParts.Length - 1]);
+            return GetCanonicalPathCore(path, isAsync: false, CancellationToken.None).GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
-        public async Task<string> GetCanonicalPathAsync(string path, CancellationToken cancellationToken)
+        public Task<string> GetCanonicalPathAsync(string path, CancellationToken cancellationToken)
         {
+            return GetCanonicalPathCore(path, isAsync: true, cancellationToken);
+        }
+
+        private async Task<string> GetCanonicalPathCore(string path, bool isAsync, CancellationToken cancellationToken)
+        {
+            Debug.Assert(isAsync || cancellationToken == default);
+
             var fullPath = GetFullRemotePath(path);
 
             var canonizedPath = string.Empty;
-            var realPathFiles = await RequestRealPathAsync(fullPath, nullOnError: true, cancellationToken).ConfigureAwait(false);
+
+            var realPathFiles = isAsync
+                ? await RequestRealPathAsync(fullPath, nullOnError: true, cancellationToken).ConfigureAwait(false)
+                : RequestRealPath(fullPath, nullOnError: true);
+
             if (realPathFiles != null)
             {
                 canonizedPath = realPathFiles[0].Key;
@@ -178,29 +137,23 @@ namespace Renci.SshNet.Sftp
             if (fullPath.EndsWith("/.", StringComparison.Ordinal) ||
                 fullPath.EndsWith("/..", StringComparison.Ordinal) ||
                 fullPath.Equals("/", StringComparison.Ordinal) ||
-#if NET
                 fullPath.IndexOf('/', StringComparison.Ordinal) < 0)
-#else
-                fullPath.IndexOf('/') < 0)
-#endif
             {
                 return fullPath;
             }
 
             var pathParts = fullPath.Split('/');
 
-#if NET
-            var partialFullPath = string.Join('/', pathParts);
-#else
-            var partialFullPath = string.Join("/", pathParts);
-#endif
+            var partialFullPath = string.Join('/', pathParts, 0, pathParts.Length - 1);
 
             if (string.IsNullOrEmpty(partialFullPath))
             {
                 partialFullPath = "/";
             }
 
-            realPathFiles = await RequestRealPathAsync(partialFullPath, nullOnError: true, cancellationToken).ConfigureAwait(false);
+            realPathFiles = isAsync
+                ? await RequestRealPathAsync(partialFullPath, nullOnError: true, cancellationToken).ConfigureAwait(false)
+                : RequestRealPath(partialFullPath, nullOnError: true);
 
             if (realPathFiles != null)
             {
@@ -218,7 +171,7 @@ namespace Renci.SshNet.Sftp
                 slash = "/";
             }
 
-            return canonizedPath + slash + pathParts[pathParts.Length - 1];
+            return string.Concat(canonizedPath, slash, pathParts[pathParts.Length - 1]);
         }
 
         internal string GetFullRemotePath(string path)
@@ -1322,56 +1275,6 @@ namespace Renci.SshNet.Sftp
             return WaitOnHandleAsync(tcs, OperationTimeout, cancellationToken);
         }
 
-        /// <summary>
-        /// Performs SSH_FXP_READLINK request.
-        /// </summary>
-        /// <param name="path">The path.</param>
-        /// <param name="nullOnError">if set to <see langword="true"/> returns <see langword="null"/> instead of throwing an exception.</param>
-        /// <returns>
-        /// An array of <see cref="KeyValuePair{TKey,TValue}"/> where the <c>key</c> is the name of
-        /// a file and the <c>value</c> is the <see cref="SftpFileAttributes"/> of the file.
-        /// </returns>
-        internal KeyValuePair<string, SftpFileAttributes>[] RequestReadLink(string path, bool nullOnError = false)
-        {
-            if (ProtocolVersion < 3)
-            {
-                throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, "SSH_FXP_READLINK operation is not supported in {0} version that server operates in.", ProtocolVersion));
-            }
-
-            SftpException exception = null;
-
-            KeyValuePair<string, SftpFileAttributes>[] result = null;
-
-            using (var wait = new AutoResetEvent(initialState: false))
-            {
-                var request = new SftpReadLinkRequest(ProtocolVersion,
-                                                      NextRequestId,
-                                                      path,
-                                                      _encoding,
-                                                      response =>
-                                                      {
-                                                          result = response.Files;
-                                                          wait.SetIgnoringObjectDisposed();
-                                                      },
-                                                      response =>
-                                                      {
-                                                          exception = GetSftpException(response, path);
-                                                          wait.SetIgnoringObjectDisposed();
-                                                      });
-
-                SendRequest(request);
-
-                WaitOnHandle(wait, OperationTimeout);
-            }
-
-            if (!nullOnError && exception is not null)
-            {
-                throw exception;
-            }
-
-            return result;
-        }
-
         /// <inheritdoc/>
         public void RequestSymLink(string linkpath, string targetpath)
         {
@@ -1517,102 +1420,6 @@ namespace Renci.SshNet.Sftp
                                             response => tcs.TrySetException(GetSftpException(response, path))));
 
             return WaitOnHandleAsync(tcs, OperationTimeout, cancellationToken);
-        }
-
-        /// <summary>
-        /// Performs fstatvfs@openssh.com extended request.
-        /// </summary>
-        /// <param name="handle">The file handle.</param>
-        /// <param name="nullOnError">if set to <see langword="true"/> [null on error].</param>
-        /// <returns>
-        /// A <see cref="SftpFileSystemInformation"/> for the specified path.
-        /// </returns>
-        /// <exception cref="NotSupportedException">This operation is not supported for the current SFTP protocol version.</exception>
-        internal SftpFileSystemInformation RequestFStatVfs(byte[] handle, bool nullOnError = false)
-        {
-            if (ProtocolVersion < 3)
-            {
-                throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, "SSH_FXP_EXTENDED operation is not supported in {0} version that server operates in.", ProtocolVersion));
-            }
-
-            SftpException exception = null;
-
-            SftpFileSystemInformation information = null;
-
-            using (var wait = new AutoResetEvent(initialState: false))
-            {
-                var request = new FStatVfsRequest(ProtocolVersion,
-                                                  NextRequestId,
-                                                  handle,
-                                                  response =>
-                                                  {
-                                                      information = response.GetReply<StatVfsReplyInfo>().Information;
-                                                      wait.SetIgnoringObjectDisposed();
-                                                  },
-                                                  response =>
-                                                  {
-                                                      exception = GetSftpException(response);
-                                                      wait.SetIgnoringObjectDisposed();
-                                                  });
-
-                if (!_supportedExtensions.ContainsKey(request.Name))
-                {
-                    throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, "Extension method {0} currently not supported by the server.", request.Name));
-                }
-
-                SendRequest(request);
-
-                WaitOnHandle(wait, OperationTimeout);
-            }
-
-            if (!nullOnError && exception is not null)
-            {
-                throw exception;
-            }
-
-            return information;
-        }
-
-        /// <summary>
-        /// Performs hardlink@openssh.com extended request.
-        /// </summary>
-        /// <param name="oldPath">The old path.</param>
-        /// <param name="newPath">The new path.</param>
-        internal void HardLink(string oldPath, string newPath)
-        {
-            if (ProtocolVersion < 3)
-            {
-                throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, "SSH_FXP_EXTENDED operation is not supported in {0} version that server operates in.", ProtocolVersion));
-            }
-
-            SftpException exception = null;
-
-            using (var wait = new AutoResetEvent(initialState: false))
-            {
-                var request = new HardLinkRequest(ProtocolVersion,
-                                                  NextRequestId,
-                                                  oldPath,
-                                                  newPath,
-                                                  response =>
-                                                  {
-                                                      exception = GetSftpException(response);
-                                                      wait.SetIgnoringObjectDisposed();
-                                                  });
-
-                if (!_supportedExtensions.ContainsKey(request.Name))
-                {
-                    throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, "Extension method {0} currently not supported by the server.", request.Name));
-                }
-
-                SendRequest(request);
-
-                WaitOnHandle(wait, OperationTimeout);
-            }
-
-            if (exception is not null)
-            {
-                throw exception;
-            }
         }
 
         /// <summary>

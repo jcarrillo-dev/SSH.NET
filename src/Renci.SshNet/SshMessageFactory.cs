@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 
-#if NET9_0_OR_GREATER
+#if NET
 using System.Threading;
 #endif
 
@@ -75,15 +75,6 @@ namespace Renci.SshNet
 
             _activatedMessagesById = new bool[AllMessages.Length];
             _enabledMessagesByNumber = new MessageMetadata[HighestMessageNumber + 1];
-        }
-
-        /// <summary>
-        /// Disables and deactivate all messages.
-        /// </summary>
-        public void Reset()
-        {
-            Array.Clear(_activatedMessagesById, 0, _activatedMessagesById.Length);
-            Array.Clear(_enabledMessagesByNumber, 0, _enabledMessagesByNumber.Length);
         }
 
         public Message Create(byte messageNumber)

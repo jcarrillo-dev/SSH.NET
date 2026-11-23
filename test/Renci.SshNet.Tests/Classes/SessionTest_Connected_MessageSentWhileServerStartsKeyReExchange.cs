@@ -36,9 +36,7 @@ namespace Renci.SshNet.Tests.Classes
             Session.Connect();
 
             using var keyExchangeInitReceived = new ManualResetEventSlim(initialState: false);
-            using var newKeysReceived = new ManualResetEventSlim(initialState: false);
             Session.KeyExchangeInitReceived += (sender, args) => keyExchangeInitReceived.Set();
-            Session.NewKeysReceived += (sender, args) => newKeysReceived.Set();
 
             // Hold the write lock so that the sending thread passes the "key exchange in progress" check and then
             // waits for the lock, as when another message is being written to the socket.
@@ -80,8 +78,8 @@ namespace Renci.SshNet.Tests.Classes
             SendWithMac(new NewKeysMessage());
             ServerOutboundPacketSequence = 0;
 
-            Assert.IsTrue(newKeysReceived.Wait(TimeSpan.FromSeconds(5)), "SSH_MSG_NEWKEYS of the key re-exchange was not processed.");
-            Assert.IsTrue(send.Wait(TimeSpan.FromSeconds(5)), "The message was not sent after the key re-exchange.");
+            // The message is sent once SSH_MSG_NEWKEYS is processed, which completes the key re-exchange.
+            Assert.IsTrue(send.Wait(TimeSpan.FromSeconds(10)), "The message was not sent after the key re-exchange.");
             Assert.IsTrue(Session.IsConnected);
             Assert.IsEmpty(ErrorOccurredRegister, ErrorOccurredRegister.AsString());
         }

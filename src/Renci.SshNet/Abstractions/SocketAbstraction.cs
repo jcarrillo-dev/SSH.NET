@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
-using System.Threading.Tasks;
 
 using Renci.SshNet.Common;
 using Renci.SshNet.Messages.Transport;
@@ -24,11 +23,6 @@ namespace Renci.SshNet.Abstractions
         public static void Connect(Socket socket, EndPoint remoteEndpoint, TimeSpan connectTimeout)
         {
             ConnectCore(socket, remoteEndpoint, connectTimeout, ownsSocket: false);
-        }
-
-        public static async Task ConnectAsync(Socket socket, EndPoint remoteEndpoint, CancellationToken cancellationToken)
-        {
-            await socket.ConnectAsync(remoteEndpoint, cancellationToken).ConfigureAwait(false);
         }
 
         private static void ConnectCore(Socket socket, EndPoint remoteEndpoint, TimeSpan connectTimeout, bool ownsSocket)
@@ -86,40 +80,6 @@ namespace Renci.SshNet.Abstractions
 
             // dispose SocketAsyncEventArgs
             args.Dispose();
-        }
-
-        public static void ClearReadBuffer(Socket socket)
-        {
-            var timeout = TimeSpan.FromMilliseconds(500);
-            var buffer = new byte[256];
-            int bytesReceived;
-
-            do
-            {
-                bytesReceived = ReadPartial(socket, buffer, 0, buffer.Length, timeout);
-            }
-            while (bytesReceived > 0);
-        }
-
-        public static int ReadPartial(Socket socket, byte[] buffer, int offset, int size, TimeSpan timeout)
-        {
-            socket.ReceiveTimeout = timeout.AsTimeout();
-
-            try
-            {
-                return socket.Receive(buffer, offset, size, SocketFlags.None);
-            }
-            catch (SocketException ex)
-            {
-                if (ex.SocketErrorCode == SocketError.TimedOut)
-                {
-                    throw new SshOperationTimeoutException(string.Format(CultureInfo.InvariantCulture,
-                                                                         "Socket read operation has timed out after {0:F0} milliseconds.",
-                                                                         timeout.TotalMilliseconds));
-                }
-
-                throw;
-            }
         }
 
         public static void ReadContinuous(Socket socket, byte[] buffer, int offset, int size, Action<byte[], int, int> processReceivedBytesAction)
@@ -272,9 +232,12 @@ namespace Renci.SshNet.Abstractions
 
                     if (ex.SocketErrorCode == SocketError.TimedOut)
                     {
-                        throw new SshOperationTimeoutException(string.Format(CultureInfo.InvariantCulture,
-                                                               "Socket read operation has timed out after {0:F0} milliseconds.",
-                                                               readTimeout.TotalMilliseconds));
+                        throw new SshOperationTimeoutException(
+                            string.Format(
+                                CultureInfo.InvariantCulture,
+                                "Socket read operation has timed out after {0:F0} milliseconds.",
+                                readTimeout.TotalMilliseconds),
+                            ex);
                     }
 
                     throw;
@@ -284,13 +247,6 @@ namespace Renci.SshNet.Abstractions
 
             return totalBytesRead;
         }
-
-#if !NET
-        public static Task<int> ReadAsync(Socket socket, byte[] buffer, CancellationToken cancellationToken)
-        {
-            return socket.ReceiveAsync(buffer, 0, buffer.Length, cancellationToken);
-        }
-#endif
 
         public static void Send(Socket socket, byte[] data)
         {

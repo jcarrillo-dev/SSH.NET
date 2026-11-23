@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -50,22 +51,18 @@ namespace Renci.SshNet.Tests.Classes
 
             _clientSocket = new DirectConnector(new SocketFactory(), NullLoggerFactory.Instance).Connect(connectionInfo);
 
-            // The server accepts the connection, but never sends its SSH_MSG_KEXINIT.
+            // The server accepts the connection and identifies itself, but never sends its SSH_MSG_KEXINIT.
             _serverSocket = _serverListener.Accept();
+            _ = _serverSocket.Send(Encoding.ASCII.GetBytes("SSH-2.0-OurServerStub\r\n"));
 
             var serviceFactoryMock = new Mock<IServiceFactory>(MockBehavior.Strict);
             var socketFactoryMock = new Mock<ISocketFactory>(MockBehavior.Strict);
             var connectorMock = new Mock<IConnector>(MockBehavior.Strict);
-            var protocolVersionExchangeMock = new Mock<IProtocolVersionExchange>(MockBehavior.Strict);
 
             _ = serviceFactoryMock.Setup(p => p.CreateConnector(connectionInfo, socketFactoryMock.Object))
                                   .Returns(connectorMock.Object);
             _ = connectorMock.Setup(p => p.ConnectAsync(connectionInfo, It.IsAny<CancellationToken>()))
                              .ReturnsAsync(_clientSocket);
-            _ = serviceFactoryMock.Setup(p => p.CreateProtocolVersionExchange())
-                                  .Returns(protocolVersionExchangeMock.Object);
-            _ = protocolVersionExchangeMock.Setup(p => p.StartAsync(It.IsAny<string>(), _clientSocket, It.IsAny<CancellationToken>()))
-                                           .ReturnsAsync(new SshIdentification("2.0", "OurServerStub"));
 
             _errorOccurredRegister = new List<ExceptionEventArgs>();
             _session = new Session(connectionInfo, serviceFactoryMock.Object, socketFactoryMock.Object);

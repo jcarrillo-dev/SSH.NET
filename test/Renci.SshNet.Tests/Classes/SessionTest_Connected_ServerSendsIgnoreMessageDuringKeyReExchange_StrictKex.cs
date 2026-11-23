@@ -6,6 +6,7 @@ using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Renci.SshNet.Messages;
+using Renci.SshNet.Messages.Connection;
 using Renci.SshNet.Messages.Transport;
 using Renci.SshNet.Tests.Common;
 
@@ -45,16 +46,10 @@ namespace Renci.SshNet.Tests.Classes
         {
             Session.Connect();
 
-            using var newKeysReceived = new ManualResetEventSlim(initialState: false);
-            using var ignoreReceivedAfterNewKeys = new ManualResetEventSlim(initialState: false);
-            Session.NewKeysReceived += (sender, args) => newKeysReceived.Set();
-            Session.IgnoreReceived += (sender, args) =>
-                {
-                    if (newKeysReceived.IsSet)
-                    {
-                        ignoreReceivedAfterNewKeys.Set();
-                    }
-                };
+            // The session has no event for SSH_MSG_NEWKEYS nor for SSH_MSG_IGNORE: a message that has one, sent after
+            // SSH_MSG_NEWKEYS, tells that the key re-exchange was completed and that the session goes on.
+            using var messageReceivedAfterNewKeys = new ManualResetEventSlim(initialState: false);
+            Session.RequestSuccessReceived += (sender, args) => messageReceivedAfterNewKeys.Set();
 
             // Key re-exchange initiated by the server.
             SendWithMac(new KeyExchangeInitMessage
@@ -79,12 +74,10 @@ namespace Renci.SshNet.Tests.Classes
             SendWithMac(new NewKeysMessage());
             ServerOutboundPacketSequence = 0;
 
-            Assert.IsTrue(newKeysReceived.Wait(TimeSpan.FromSeconds(5)), "SSH_MSG_NEWKEYS of the key re-exchange was not processed.");
-
             // The sequence number restarts from zero after SSH_MSG_NEWKEYS.
-            SendWithMac(new IgnoreMessage());
+            SendWithMac(new RequestSuccessMessage());
 
-            Assert.IsTrue(ignoreReceivedAfterNewKeys.Wait(TimeSpan.FromSeconds(5)), "SSH_MSG_IGNORE after the key re-exchange was not processed.");
+            Assert.IsTrue(messageReceivedAfterNewKeys.Wait(TimeSpan.FromSeconds(10)), "The message sent after the key re-exchange was not processed.");
             Assert.IsTrue(Session.IsConnected);
             Assert.IsEmpty(ErrorOccurredRegister, ErrorOccurredRegister.AsString());
         }

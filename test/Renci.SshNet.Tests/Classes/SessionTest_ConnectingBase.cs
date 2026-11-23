@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -29,11 +30,11 @@ namespace Renci.SshNet.Tests.Classes
         internal Mock<IConnector> ConnectorMock { get; private set; }
         internal Mock<IClientAuthentication> ClientAuthenticationMock { get; private set; }
 
-        private Mock<IProtocolVersionExchange> _protocolVersionExchangeMock;
         private Mock<IKeyExchange> _keyExchangeMock;
         private IPEndPoint _serverEndPoint;
         private string[] _keyExchangeAlgorithms;
         private bool _authenticationStarted;
+        private bool _clientIdentificationReceived;
         private SocketFactory _socketFactory;
 
         protected Random Random { get; private set; }
@@ -117,6 +118,7 @@ namespace Renci.SshNet.Tests.Classes
             ServerBytesReceivedRegister = new List<byte[]>();
             ServerIdentification = new SshIdentification("2.0", "OurServerStub");
             _authenticationStarted = false;
+            _clientIdentificationReceived = false;
             _socketFactory = new SocketFactory();
 
             Session = new Session(ConnectionInfo, ServiceFactoryMock.Object, SocketFactoryMock.Object);
@@ -131,6 +133,7 @@ namespace Renci.SshNet.Tests.Classes
             ServerListener.Connected += socket =>
             {
                 ServerSocket = socket;
+                _ = ServerSocket.Send(Encoding.ASCII.GetBytes(ServerIdentification + "\r\n"));
                 ActionBeforeKexInit();
                 var keyExchangeInitMessage = new KeyExchangeInitMessage
                 {
@@ -151,6 +154,24 @@ namespace Renci.SshNet.Tests.Classes
             };
             ServerListener.BytesReceived += (received, socket) =>
             {
+                if (!_clientIdentificationReceived)
+                {
+                    var indexOfLf = Array.IndexOf(received, (byte)'\n');
+                    if (indexOfLf < 0)
+                    {
+                        return;
+                    }
+
+                    _clientIdentificationReceived = true;
+
+                    if (indexOfLf == received.Length - 1)
+                    {
+                        return;
+                    }
+
+                    received = received.AsSpan(indexOfLf + 1).ToArray();
+                }
+
                 ServerBytesReceivedRegister.Add(received);
 
                 if (received.Length > 5 && received[5] == 20)
@@ -190,8 +211,6 @@ namespace Renci.SshNet.Tests.Classes
                 }
             };
             ServerListener.Start();
-
-            ClientSocket = new DirectConnector(_socketFactory, NullLoggerFactory.Instance).Connect(ConnectionInfo);
         }
 
         private void CreateMocks()
@@ -199,7 +218,6 @@ namespace Renci.SshNet.Tests.Classes
             ServiceFactoryMock = new Mock<IServiceFactory>(MockBehavior.Strict);
             SocketFactoryMock = new Mock<ISocketFactory>(MockBehavior.Strict);
             ConnectorMock = new Mock<IConnector>(MockBehavior.Strict);
-            _protocolVersionExchangeMock = new Mock<IProtocolVersionExchange>(MockBehavior.Strict);
             _keyExchangeMock = new Mock<IKeyExchange>(MockBehavior.Strict);
             ClientAuthenticationMock = new Mock<IClientAuthentication>(MockBehavior.Strict);
         }
@@ -209,15 +227,10 @@ namespace Renci.SshNet.Tests.Classes
             _ = ServiceFactoryMock.Setup(p => p.CreateConnector(ConnectionInfo, SocketFactoryMock.Object))
                                   .Returns(ConnectorMock.Object);
             _ = ConnectorMock.Setup(p => p.Connect(ConnectionInfo))
-                             .Returns(ClientSocket);
+                             .Returns(() => ClientSocket = new DirectConnector(_socketFactory, NullLoggerFactory.Instance).Connect(ConnectionInfo));
             _ = ConnectorMock.Setup(p => p.ConnectAsync(ConnectionInfo, It.IsAny<CancellationToken>()))
-                             .ReturnsAsync(ClientSocket);
-            _ = ServiceFactoryMock.Setup(p => p.CreateProtocolVersionExchange())
-                                  .Returns(_protocolVersionExchangeMock.Object);
-            _ = _protocolVersionExchangeMock.Setup(p => p.Start(Session.ClientVersion, ClientSocket, ConnectionInfo.Timeout))
-                                            .Returns(() => ServerIdentification);
-            _ = _protocolVersionExchangeMock.Setup(p => p.StartAsync(Session.ClientVersion, ClientSocket, It.IsAny<CancellationToken>()))
-                                            .ReturnsAsync(() => ServerIdentification);
+                             .Returns(async (IConnectionInfo connectionInfo, CancellationToken cancellationToken) =>
+                                ClientSocket = await new DirectConnector(_socketFactory, NullLoggerFactory.Instance).ConnectAsync(connectionInfo, cancellationToken).ConfigureAwait(false));
             _ = ServiceFactoryMock.Setup(p => p.CreateKeyExchange(ConnectionInfo.KeyExchangeAlgorithms, _keyExchangeAlgorithms)).Returns(_keyExchangeMock.Object);
 
             _ = _keyExchangeMock.Setup(p => p.Name)
