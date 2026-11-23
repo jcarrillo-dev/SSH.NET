@@ -94,10 +94,11 @@ namespace Renci.SshNet.Tests.Classes
 
         protected byte[] ReceiveBuffer()
         {
-            var buffer = (System.Net.ArrayBuffer)typeof(Session).GetField("_receiveBuffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(Session)!;
+            var buffer = (System.Net.ArrayBuffer)typeof(Session).GetField("_receiveBuffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(Session);
             return buffer.DangerousGetUnderlyingBuffer();
         }
     }
+
     /// <summary>
     /// A message that does not fit in the receive buffer makes it grow while the message is received: the array
     /// that is abandoned must not keep the part that had already been received.

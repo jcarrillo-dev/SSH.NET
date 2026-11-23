@@ -40,7 +40,7 @@ namespace Renci.SshNet.Tests.Classes
 
             // Hold the write lock so that the sending thread passes the "key exchange in progress" check and then
             // waits for the lock, as when another message is being written to the socket.
-            var writeLock = typeof(Session).GetField("_socketWriteLock", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(Session)!;
+            var writeLock = typeof(Session).GetField("_socketWriteLock", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(Session);
             Task send;
             int bytesReceivedBeforeSend;
             EnterLock(writeLock);

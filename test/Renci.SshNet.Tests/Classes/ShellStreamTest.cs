@@ -416,7 +416,7 @@ namespace Renci.SshNet.Tests.Classes
         {
             var witness = PinnedArrayAssert.CreateWitness();
             var shellStream = CreateShellStream();
-            var writeBuffer = (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(shellStream)!;
+            var writeBuffer = (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(shellStream);
 
             PinnedArrayAssert.IsPinned(ReadBuffer(shellStream).DangerousGetUnderlyingBuffer(), witness, "The read buffer is not pinned.");
             PinnedArrayAssert.IsPinned(writeBuffer.DangerousGetUnderlyingBuffer(), witness, "The write buffer is not pinned.");
@@ -438,7 +438,7 @@ namespace Renci.SshNet.Tests.Classes
 
         private static System.Net.ArrayBuffer ReadBuffer(ShellStream shellStream)
         {
-            return (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_readBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(shellStream)!;
+            return (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_readBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(shellStream);
         }
 
         private static byte[] NonZeroBytesOfReadBuffer(ShellStream shellStream)
@@ -448,7 +448,7 @@ namespace Renci.SshNet.Tests.Classes
 
         private static bool IsWriteBufferClear(ShellStream shellStream)
         {
-            var writeBuffer = (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(shellStream)!;
+            var writeBuffer = (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(shellStream);
             return writeBuffer.DangerousGetUnderlyingBuffer().AsSpan().IndexOfAnyExcept((byte)0) < 0;
         }
 

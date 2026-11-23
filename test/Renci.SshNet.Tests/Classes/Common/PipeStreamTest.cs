@@ -185,7 +185,7 @@ namespace Renci.SshNet.Tests.Classes.Common
 
         private static System.Net.ArrayBuffer Buffer(PipeStream stream)
         {
-            return (System.Net.ArrayBuffer)typeof(PipeStream).GetField("_buffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(stream)!;
+            return (System.Net.ArrayBuffer)typeof(PipeStream).GetField("_buffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(stream);
         }
 
         private static byte[] NonZeroBytesOfBuffer(PipeStream stream)

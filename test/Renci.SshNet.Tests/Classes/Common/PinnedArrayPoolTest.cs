@@ -168,7 +168,7 @@ namespace Renci.SshNet.Tests.Classes.Common
 
         private static int RetainedCount(int length)
         {
-            var retained = (int[])typeof(PinnedArrayPool).GetField("Retained", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+            var retained = (int[])typeof(PinnedArrayPool).GetField("Retained", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
 
             return retained[System.Numerics.BitOperations.Log2((uint)(length / PinnedArrayPool.MinimumLength))];
         }

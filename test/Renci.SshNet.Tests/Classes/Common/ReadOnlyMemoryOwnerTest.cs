@@ -67,7 +67,7 @@ namespace Renci.SshNet.Tests.Classes.Common
 
         private static byte[] UnderlyingArray(ReadOnlyMemoryOwner owner)
         {
-            var buffer = (System.Net.ArrayBuffer)typeof(ReadOnlyMemoryOwner).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(owner)!;
+            var buffer = (System.Net.ArrayBuffer)typeof(ReadOnlyMemoryOwner).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(owner);
             return buffer.DangerousGetUnderlyingBuffer();
         }
     }

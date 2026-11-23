@@ -22,7 +22,7 @@ namespace Renci.SshNet.Tests.Classes.Sftp.Requests
             shortData.AsSpan().Fill((byte)'B');
 
             var buffer = new SftpWriteRequestBuffer(handle, longData.Length, usePool);
-            var array = (byte[])typeof(SftpWriteRequestBuffer).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(buffer)!;
+            var array = (byte[])typeof(SftpWriteRequestBuffer).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(buffer);
 
             // The buffer is reused for every request of an upload: the last one may be shorter than an earlier one.
             longData.CopyTo(buffer.Data.AsSpan());
@@ -48,7 +48,7 @@ namespace Renci.SshNet.Tests.Classes.Sftp.Requests
             var witness = Renci.SshNet.Tests.Common.PinnedArrayAssert.CreateWitness();
 
             using var buffer = new SftpWriteRequestBuffer(new byte[] { 1, 2, 3, 4 }, 40000, usePool);
-            var array = (byte[])typeof(SftpWriteRequestBuffer).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(buffer)!;
+            var array = (byte[])typeof(SftpWriteRequestBuffer).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(buffer);
 
             Renci.SshNet.Tests.Common.PinnedArrayAssert.IsPinned(array, witness, "The array is not pinned.");
         }
@@ -58,7 +58,7 @@ namespace Renci.SshNet.Tests.Classes.Sftp.Requests
         public void Dispose_Pooled_ReturnsTheArrayToThePool()
         {
             var buffer = new SftpWriteRequestBuffer(new byte[] { 1, 2, 3, 4 }, 3000, usePool: true);
-            var array = (byte[])typeof(SftpWriteRequestBuffer).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(buffer)!;
+            var array = (byte[])typeof(SftpWriteRequestBuffer).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(buffer);
 
             buffer.Dispose();
 
@@ -74,7 +74,7 @@ namespace Renci.SshNet.Tests.Classes.Sftp.Requests
         public void Dispose_NotPooled_KeepsTheArrayOutOfThePool()
         {
             var buffer = new SftpWriteRequestBuffer(new byte[] { 1, 2, 3, 4 }, 4096 - 29, usePool: false);
-            var array = (byte[])typeof(SftpWriteRequestBuffer).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(buffer)!;
+            var array = (byte[])typeof(SftpWriteRequestBuffer).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(buffer);
 
             Assert.AreEqual(4096, array.Length);
 

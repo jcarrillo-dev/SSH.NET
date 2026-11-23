@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -65,6 +64,8 @@ namespace Renci.SshNet.Tests.Classes.Sftp
                                                                                 .WithFile("/ABC", SftpFileAttributesBuilder.Empty)
                                                                                 .Build()
                                                                                 .GetBytes());
+                                           break;
+                                       default:
                                            break;
                                    }
                                });
@@ -214,7 +215,7 @@ namespace Renci.SshNet.Tests.Classes.Sftp
 
         private byte[] BufferArray()
         {
-            var buffer = (System.Net.ArrayBuffer)typeof(SftpSession).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(_sftpSession)!;
+            var buffer = (System.Net.ArrayBuffer)typeof(SftpSession).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(_sftpSession);
             return buffer.DangerousGetUnderlyingBuffer();
         }
     }

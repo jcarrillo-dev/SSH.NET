@@ -239,7 +239,7 @@ namespace Renci.SshNet.Tests.Classes.Sftp
 
             var secret = System.Text.Encoding.ASCII.GetBytes("s3cr3t-content-of-a-remote-file");
             var owner = CreateOwner(secret);
-            var rentedArray = ((System.Net.ArrayBuffer)typeof(ReadOnlyMemoryOwner).GetField("_buffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(owner)!).DangerousGetUnderlyingBuffer();
+            var rentedArray = ((System.Net.ArrayBuffer)typeof(ReadOnlyMemoryOwner).GetField("_buffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(owner)).DangerousGetUnderlyingBuffer();
 
             lateAnswer.SetResult(owner);
 
@@ -267,7 +267,7 @@ namespace Renci.SshNet.Tests.Classes.Sftp
             sessionMock.Setup(s => s.IsOpen).Returns(true);
 
             var s = SftpFileStream.Open(sessionMock.Object, "file.txt", FileMode.Create, FileAccess.Write, bufferSize: 1024);
-            var writeBuffer = (System.Net.ArrayBuffer)typeof(SftpFileStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(s)!;
+            var writeBuffer = (System.Net.ArrayBuffer)typeof(SftpFileStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(s);
 
             Renci.SshNet.Tests.Common.PinnedArrayAssert.IsPinned(writeBuffer.DangerousGetUnderlyingBuffer(), witness, "The write buffer is not pinned.");
         }
@@ -275,7 +275,7 @@ namespace Renci.SshNet.Tests.Classes.Sftp
 
         private static byte[] NonZeroBytesOfWriteBuffer(SftpFileStream stream)
         {
-            var writeBuffer = (System.Net.ArrayBuffer)typeof(SftpFileStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(stream)!;
+            var writeBuffer = (System.Net.ArrayBuffer)typeof(SftpFileStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(stream);
             return Array.FindAll(writeBuffer.DangerousGetUnderlyingBuffer(), b => b != 0);
         }
 

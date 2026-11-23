@@ -2,7 +2,6 @@
 using System.IO;
 using System.Reflection;
 using System.Text;
-using System.Threading;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -103,7 +102,7 @@ namespace Renci.SshNet.Tests.Classes
 
         private static byte[] Buffer(Stream pipeStream)
         {
-            var buffer = (System.Net.ArrayBuffer)typeof(PipeStream).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pipeStream)!;
+            var buffer = (System.Net.ArrayBuffer)typeof(PipeStream).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(pipeStream);
             return buffer.DangerousGetUnderlyingBuffer();
         }
     }

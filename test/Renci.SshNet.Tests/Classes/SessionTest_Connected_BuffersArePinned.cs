@@ -86,13 +86,13 @@ namespace Renci.SshNet.Tests.Classes
 
         private byte[] ReceiveBuffer()
         {
-            var buffer = (System.Net.ArrayBuffer)typeof(Session).GetField("_receiveBuffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(Session)!;
+            var buffer = (System.Net.ArrayBuffer)typeof(Session).GetField("_receiveBuffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(Session);
             return buffer.DangerousGetUnderlyingBuffer();
         }
 
         private byte[] SendBuffer()
         {
-            return (byte[])typeof(Session).GetField("_sendBuffer", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(Session)!;
+            return (byte[])typeof(Session).GetField("_sendBuffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(Session);
         }
     }
 }

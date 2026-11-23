@@ -304,9 +304,9 @@ namespace Renci.SshNet
                 // command is canceled or times out.
                 _channel.Open(cancellationToken);
             }
-            catch (OperationCanceledException) when (!_userToken.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (!_userToken.IsCancellationRequested)
             {
-                throw new SshOperationTimeoutException($"Command '{CommandText}' timed out. ({nameof(CommandTimeout)}: {CommandTimeout}).");
+                throw new SshOperationTimeoutException($"Command '{CommandText}' timed out. ({nameof(CommandTimeout)}: {CommandTimeout}).", ex);
             }
 
             if (!_channel.SendExecRequest(CommandText))

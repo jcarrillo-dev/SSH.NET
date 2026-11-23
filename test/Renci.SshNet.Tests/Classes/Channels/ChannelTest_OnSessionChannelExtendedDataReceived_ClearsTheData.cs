@@ -4,7 +4,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Moq;
 
+#if NETFRAMEWORK
 using Renci.SshNet.Common;
+#endif
 using Renci.SshNet.Messages;
 using Renci.SshNet.Messages.Connection;
 
