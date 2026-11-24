@@ -20,13 +20,19 @@ namespace Renci.SshNet
         {
             private readonly bool _encrypted;
             private readonly byte[] _data;
-            private readonly string? _passPhrase;
+            private readonly byte[]? _passPhrase;
+            private readonly SensitiveArrays _sensitive;
 
-            public PKCS8(bool encrypted, byte[] data, string? passPhrase)
+            /// <param name="encrypted">Whether the key is encrypted.</param>
+            /// <param name="data">The decoded key file.</param>
+            /// <param name="passPhrase">The pass phrase in UTF-8, or <see langword="null"/>.</param>
+            /// <param name="sensitive">Where the arrays with key material are created or added, to be cleared.</param>
+            public PKCS8(bool encrypted, byte[] data, byte[]? passPhrase, SensitiveArrays sensitive)
             {
                 _encrypted = encrypted;
                 _data = data;
                 _passPhrase = passPhrase;
+                _sensitive = sensitive;
             }
 
             /// <summary>
@@ -40,7 +46,10 @@ namespace Renci.SshNet
                 if (_encrypted)
                 {
                     var encryptedPrivateKeyInfo = EncryptedPrivateKeyInfo.GetInstance(_data);
-                    privateKeyInfo = PrivateKeyInfoFactory.CreatePrivateKeyInfo(_passPhrase?.ToCharArray(), encryptedPrivateKeyInfo);
+
+                    // BouncyCastle takes the pass phrase as characters, and what it derives and decrypts stays in its
+                    // own objects, out of reach.
+                    privateKeyInfo = PrivateKeyInfoFactory.CreatePrivateKeyInfo(PassPhraseChars(), encryptedPrivateKeyInfo);
                 }
                 else
                 {
@@ -48,7 +57,7 @@ namespace Renci.SshNet
                 }
 
                 var algorithmOid = privateKeyInfo.PrivateKeyAlgorithm.Algorithm;
-                var key = privateKeyInfo.PrivateKey.GetOctets();
+                var key = _sensitive.Add("private", privateKeyInfo.PrivateKey.GetOctets());
                 if (algorithmOid.Equals(PkcsObjectIdentifiers.RsaEncryption))
                 {
                     return new RsaKey(key);
@@ -71,7 +80,11 @@ namespace Renci.SshNet
                         throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, "EC version '{0}' is not supported.", version));
                     }
 
-                    var privatekey = sequenceReader.ReadOctetString();
+                    // Without a copy: DER keeps it in one piece.
+                    if (!sequenceReader.TryReadPrimitiveOctetString(out var privatekey))
+                    {
+                        throw new SshException("The private key of the ECDSA key is not a primitive octet string.");
+                    }
 
                     var publicKeyReader = sequenceReader.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 1, isConstructed: true));
                     var publickey = publicKeyReader.ReadBitString(out _);
@@ -79,7 +92,7 @@ namespace Renci.SshNet
 
                     sequenceReader.ThrowIfNotEmpty();
 
-                    return new EcdsaKey(curve, publickey, privatekey.TrimLeadingZeros());
+                    return new EcdsaKey(curve, publickey, _sensitive.Copy("private scalar", TrimLeadingZeros(privatekey.Span)));
                 }
 
                 if (algorithmOid.Equals(EdECObjectIdentifiers.id_Ed25519))
@@ -88,6 +101,19 @@ namespace Renci.SshNet
                 }
 
                 throw new SshException(string.Format(CultureInfo.InvariantCulture, "Private key algorithm \"{0}\" is not supported.", algorithmOid));
+            }
+
+            // The characters of the pass phrase (as string.ToCharArray gave them), in an array that is cleared.
+            private char[]? PassPhraseChars()
+            {
+                if (_passPhrase is null)
+                {
+                    return null;
+                }
+
+                var chars = _sensitive.AllocateChars("passphrase", System.Text.Encoding.UTF8.GetCharCount(_passPhrase));
+                _ = System.Text.Encoding.UTF8.GetChars(_passPhrase, 0, _passPhrase.Length, chars, 0);
+                return chars;
             }
         }
     }

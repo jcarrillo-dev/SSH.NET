@@ -221,9 +221,10 @@ namespace Renci.SshNet
         {
             ArgumentNullException.ThrowIfNull(fileName);
 
-            using (var keyFile = File.OpenRead(fileName))
+            using (var sensitive = new SensitiveArrays())
+            using (var keyFile = OpenKeyFile(fileName))
             {
-                Open(keyFile, passPhrase);
+                Open(keyFile, Encode(passPhrase, sensitive), sensitive);
             }
 
             if (certificateFileName is not null)
@@ -261,7 +262,10 @@ namespace Renci.SshNet
         {
             ArgumentNullException.ThrowIfNull(privateKey);
 
-            Open(privateKey, passPhrase);
+            using (var sensitive = new SensitiveArrays())
+            {
+                Open(privateKey, Encode(passPhrase, sensitive), sensitive);
+            }
 
             if (certificate is not null)
             {
@@ -274,29 +278,239 @@ namespace Renci.SshNet
             Debug.Assert(HostKeyAlgorithms.Count > 0, $"{nameof(HostKeyAlgorithms)} is not set.");
         }
 
+        // With the pass phrase in UTF-8 (FromFile and FromStream). Private: a public constructor overloaded with a span
+        // would make 'new PrivateKeyFile(stream, null)' ambiguous for the callers.
+        private PrivateKeyFile(Stream privateKey, ReadOnlySpan<byte> passPhrase)
+        {
+            using (var sensitive = new SensitiveArrays())
+            {
+                Open(privateKey, passPhrase.IsEmpty ? null : sensitive.Copy("passphrase", passPhrase), sensitive);
+            }
+
+            Debug.Assert(Key is not null, $"{nameof(Key)} is null.");
+            Debug.Assert(HostKeyAlgorithms.Count > 0, $"{nameof(HostKeyAlgorithms)} is not set.");
+        }
+
+        /// <summary>
+        /// Opens a private key file whose pass phrase is given in UTF-8.
+        /// </summary>
+        /// <param name="fileName">The path of the private key file.</param>
+        /// <param name="passPhrase">The pass phrase for the private key, in UTF-8; empty if there is none.</param>
+        /// <returns>The private key file.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="fileName"/> is <see langword="null"/>.</exception>
+        /// <remarks>
+        /// The pass phrase does not need to become a <see cref="string"/>, which cannot be cleared: the copy that is
+        /// made of it while the key is read is cleared, and the bytes of the caller are not kept nor cleared.
+        /// </remarks>
+        public static PrivateKeyFile FromFile(string fileName, ReadOnlySpan<byte> passPhrase)
+        {
+            ArgumentNullException.ThrowIfNull(fileName);
+
+            using (var keyFile = OpenKeyFile(fileName))
+            {
+                return new PrivateKeyFile(keyFile, passPhrase);
+            }
+        }
+
+        /// <summary>
+        /// Opens a private key whose pass phrase is given in UTF-8.
+        /// </summary>
+        /// <param name="privateKey">The private key.</param>
+        /// <param name="passPhrase">The pass phrase for the private key, in UTF-8; empty if there is none.</param>
+        /// <returns>The private key file.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="privateKey"/> is <see langword="null"/>.</exception>
+        /// <remarks>
+        /// The pass phrase does not need to become a <see cref="string"/>, which cannot be cleared: the copy that is
+        /// made of it while the key is read is cleared, and the bytes of the caller are not kept nor cleared.
+        /// </remarks>
+        public static PrivateKeyFile FromStream(Stream privateKey, ReadOnlySpan<byte> passPhrase)
+        {
+            ArgumentNullException.ThrowIfNull(privateKey);
+
+            return new PrivateKeyFile(privateKey, passPhrase);
+        }
+
+        // Without a buffer of the stream: the bytes go straight to the array that Open reads them into, which is cleared.
+        private static FileStream OpenKeyFile(string fileName)
+        {
+            return new FileStream(fileName, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+        }
+
+        // The pass phrase in UTF-8, in an array that is cleared with the others of the reading.
+        private static byte[]? Encode(string? passPhrase, SensitiveArrays sensitive)
+        {
+            if (passPhrase is null)
+            {
+                return null;
+            }
+
+            var bytes = sensitive.Allocate("passphrase", System.Text.Encoding.UTF8.GetByteCount(passPhrase));
+            _ = System.Text.Encoding.UTF8.GetBytes(passPhrase, 0, passPhrase.Length, bytes, 0);
+            return bytes;
+        }
+
+        // The whole stream, in pinned arrays that are cleared with the others of the reading (a StreamReader would leave the
+        // file in buffers of its own).
+        private static (byte[] Array, int Length) ReadAll(Stream stream, SensitiveArrays sensitive)
+        {
+            // With the length of the stream, one array with room for one more byte (to see the end); without it, one that
+            // doubles, and every one is cleared with the others.
+            var array = sensitive.Allocate("file", stream.CanSeek ? (int)Math.Min(stream.Length - stream.Position + 1, int.MaxValue) : 1024);
+            var length = 0;
+
+            while (true)
+            {
+                if (length == array.Length)
+                {
+                    var larger = sensitive.Allocate("file", array.Length * 2);
+                    Buffer.BlockCopy(array, 0, larger, 0, length);
+                    array = larger;
+                }
+
+                var read = stream.Read(array, length, array.Length - length);
+
+                if (read == 0)
+                {
+                    return (array, length);
+                }
+
+                length += read;
+            }
+        }
+
+        private static ReadOnlySpan<byte> Utf8ByteOrderMark
+        {
+            get { return [0xEF, 0xBB, 0xBF]; }
+        }
+
+        private static ReadOnlySpan<byte> Utf32LittleEndianByteOrderMark
+        {
+            get { return [0xFF, 0xFE, 0x00, 0x00]; }
+        }
+
+        private static ReadOnlySpan<byte> Utf16LittleEndianByteOrderMark
+        {
+            get { return [0xFF, 0xFE]; }
+        }
+
+        private static ReadOnlySpan<byte> Utf16BigEndianByteOrderMark
+        {
+            get { return [0xFE, 0xFF]; }
+        }
+
+        private static ReadOnlySpan<byte> Utf32BigEndianByteOrderMark
+        {
+            get { return [0x00, 0x00, 0xFE, 0xFF]; }
+        }
+
+        // What StreamReader did: UTF-8 unless the file starts with the byte order mark of another encoding, which is skipped.
+        private static string Decode(byte[] array, int length)
+        {
+            var bytes = array.AsSpan(0, length);
+
+            if (bytes.StartsWith(Utf8ByteOrderMark))
+            {
+                return System.Text.Encoding.UTF8.GetString(array, 3, length - 3);
+            }
+
+            if (bytes.StartsWith(Utf32LittleEndianByteOrderMark))
+            {
+                return System.Text.Encoding.UTF32.GetString(array, 4, length - 4);
+            }
+
+            if (bytes.StartsWith(Utf16LittleEndianByteOrderMark))
+            {
+                return System.Text.Encoding.Unicode.GetString(array, 2, length - 2);
+            }
+
+            if (bytes.StartsWith(Utf16BigEndianByteOrderMark))
+            {
+                return System.Text.Encoding.BigEndianUnicode.GetString(array, 2, length - 2);
+            }
+
+            if (bytes.StartsWith(Utf32BigEndianByteOrderMark))
+            {
+                return new System.Text.UTF32Encoding(bigEndian: true, byteOrderMark: true).GetString(array, 4, length - 4);
+            }
+
+            return System.Text.Encoding.UTF8.GetString(array, 0, length);
+        }
+
+        // Like Extensions.TrimLeadingZeros, without a copy: all zeros are kept as they are.
+        private static ReadOnlySpan<byte> TrimLeadingZeros(ReadOnlySpan<byte> value)
+        {
+            for (var i = 0; i < value.Length; i++)
+            {
+                if (value[i] != 0)
+                {
+                    return value.Slice(i);
+                }
+            }
+
+            return value;
+        }
+
+        // The data in base64 decoded into a pinned array of its exact length, cleared with the others of the reading.
+        private static byte[] FromBase64(string data, SensitiveArrays sensitive)
+        {
+#if NET
+            // The length that the data decodes to: three bytes for every four characters that are not white space (which
+            // Convert skips), less one for each '=' that pads the end.
+            var characters = 0;
+            var padding = 0;
+
+            foreach (var c in data)
+            {
+                if (c is ' ' or '\t' or '\r' or '\n')
+                {
+                    continue;
+                }
+
+                characters++;
+                padding = c == '=' ? padding + 1 : 0;
+            }
+
+            var decoded = sensitive.Allocate("data", characters % 4 == 0 ? (characters / 4 * 3) - Math.Min(padding, 2) : 0);
+
+            if (characters % 4 != 0 || !Convert.TryFromBase64String(data, decoded, out var written) || written != decoded.Length)
+            {
+                // Throws the FormatException that tells what is wrong with the data.
+                _ = Convert.FromBase64String(data);
+                throw new FormatException("The data of the key is not valid base64.");
+            }
+
+            return decoded;
+#else
+            return sensitive.Add("data", Convert.FromBase64String(data));
+#endif
+        }
+
         /// <summary>
         /// Opens the specified private key.
         /// </summary>
         /// <param name="privateKey">The private key.</param>
-        /// <param name="passPhrase">The pass phrase.</param>
+        /// <param name="passPhrase">The pass phrase in UTF-8, in an array of <paramref name="sensitive"/>.</param>
+        /// <param name="sensitive">The arrays of the reading, cleared when it ends.</param>
+        /// <remarks>
+        /// The text of the file becomes a <see cref="string"/> for the regular expressions, and so do its parts: those
+        /// cannot be cleared.
+        /// </remarks>
         [MemberNotNull(nameof(_key))]
-        private void Open(Stream privateKey, string? passPhrase)
+        private void Open(Stream privateKey, byte[]? passPhrase, SensitiveArrays sensitive)
         {
             Debug.Assert(privateKey is not null, "Should have validated not-null in the constructor.");
 
             Match privateKeyMatch;
 
-            using (var sr = new StreamReader(privateKey))
+            var (fileBytes, fileLength) = ReadAll(privateKey, sensitive);
+            var text = Decode(fileBytes, fileLength);
+            if (text.StartsWith("PuTTY-User-Key-File", StringComparison.Ordinal))
             {
-                var text = sr.ReadToEnd();
-                if (text.StartsWith("PuTTY-User-Key-File", StringComparison.Ordinal))
-                {
-                    privateKeyMatch = PuTTYPrivateKeyRegex.Match(text);
-                }
-                else
-                {
-                    privateKeyMatch = PrivateKeyRegex.Match(text);
-                }
+                privateKeyMatch = PuTTYPrivateKeyRegex.Match(text);
+            }
+            else
+            {
+                privateKeyMatch = PrivateKeyRegex.Match(text);
             }
 
             if (!privateKeyMatch.Success)
@@ -306,7 +520,7 @@ namespace Renci.SshNet
 
             var keyName = privateKeyMatch.Result("${keyName}");
             var data = privateKeyMatch.Result("${data}");
-            var binaryData = Convert.FromBase64String(data);
+            var binaryData = FromBase64(data, sensitive);
 
             IPrivateKeyParser parser;
             switch (keyName)
@@ -315,19 +529,19 @@ namespace Renci.SshNet
                 case "EC PRIVATE KEY":
                     var cipherName = privateKeyMatch.Result("${cipherName}");
                     var salt = privateKeyMatch.Result("${salt}");
-                    parser = new PKCS1(cipherName, salt, keyName, binaryData, passPhrase);
+                    parser = new PKCS1(cipherName, salt, keyName, binaryData, passPhrase, sensitive);
                     break;
                 case "PRIVATE KEY":
-                    parser = new PKCS8(encrypted: false, binaryData, passPhrase);
+                    parser = new PKCS8(encrypted: false, binaryData, passPhrase, sensitive);
                     break;
                 case "ENCRYPTED PRIVATE KEY":
-                    parser = new PKCS8(encrypted: true, binaryData, passPhrase);
+                    parser = new PKCS8(encrypted: true, binaryData, passPhrase, sensitive);
                     break;
                 case "OPENSSH PRIVATE KEY":
-                    parser = new OpenSSH(binaryData, passPhrase);
+                    parser = new OpenSSH(binaryData, passPhrase, sensitive);
                     break;
                 case "SSH2 ENCRYPTED PRIVATE KEY":
-                    parser = new SSHCOM(binaryData, passPhrase);
+                    parser = new SSHCOM(binaryData, passPhrase, sensitive);
                     break;
                 case "PuTTY-User-Key-File":
                     var version = privateKeyMatch.Result("${version}");
@@ -355,7 +569,8 @@ namespace Renci.SshNet
                         argon2Parallelism,
                         binaryData,
                         mac,
-                        passPhrase);
+                        passPhrase,
+                        sensitive);
                     break;
                 default:
                     throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, "Key '{0}' is not supported.", keyName));

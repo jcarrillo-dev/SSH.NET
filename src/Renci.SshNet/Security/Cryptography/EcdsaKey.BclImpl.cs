@@ -26,8 +26,14 @@ namespace Renci.SshNet.Security
 
                 if (privatekey != null)
                 {
-                    parameter.D = privatekey.TrimLeadingZeros().Pad(cord_size);
-                    PrivateKey = parameter.D;
+                    // The private key without its leading zeros and padded to the size of a coordinate, in an array of
+                    // this key that the garbage collector does not move (Dispose clears it): the array that was given
+                    // belongs to the reader of the key file, which clears it.
+                    var trimmed = privatekey.AsSpan(LeadingZeros(privatekey));
+                    var d = PinnedArrayPool.Allocate(Math.Max(cord_size, trimmed.Length));
+                    trimmed.CopyTo(d.AsSpan(d.Length - trimmed.Length));
+                    parameter.D = d;
+                    PrivateKey = d;
                 }
 
                 Ecdsa = ECDsa.Create(parameter);
@@ -74,7 +80,22 @@ namespace Renci.SshNet.Security
                 if (disposing)
                 {
                     Ecdsa.Dispose();
+                    SensitiveArrays.Clear("private key", PrivateKey);
                 }
+            }
+
+            private static int LeadingZeros(byte[] value)
+            {
+                for (var i = 0; i < value.Length; i++)
+                {
+                    if (value[i] != 0)
+                    {
+                        return i;
+                    }
+                }
+
+                // All zeros are kept as they are, as TrimLeadingZeros does.
+                return 0;
             }
         }
     }

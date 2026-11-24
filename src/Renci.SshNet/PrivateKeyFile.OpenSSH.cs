@@ -18,12 +18,17 @@ namespace Renci.SshNet
         private sealed class OpenSSH : IPrivateKeyParser
         {
             private readonly byte[] _data;
-            private readonly string? _passPhrase;
+            private readonly byte[]? _passPhrase;
+            private readonly SensitiveArrays _sensitive;
 
-            public OpenSSH(byte[] data, string? passPhrase)
+            /// <param name="data">The decoded key file.</param>
+            /// <param name="passPhrase">The pass phrase in UTF-8, or <see langword="null"/>.</param>
+            /// <param name="sensitive">Where the arrays with key material are created or added, to be cleared.</param>
+            public OpenSSH(byte[] data, byte[]? passPhrase, SensitiveArrays sensitive)
             {
                 _data = data;
                 _passPhrase = passPhrase;
+                _sensitive = sensitive;
             }
 
             /// <summary>
@@ -76,7 +81,7 @@ namespace Renci.SshNet
                 // decrypt private key if necessary
                 if (cipherName != "none")
                 {
-                    if (string.IsNullOrEmpty(_passPhrase))
+                    if (_passPhrase is null || _passPhrase.Length == 0)
                     {
                         throw new SshPassPhraseNullOrEmptyException("Private key is encrypted but passphrase is empty.");
                     }
@@ -130,12 +135,11 @@ namespace Renci.SshNet
 
                     // inspired by the SSHj library (https://github.com/hierynomus/sshj)
                     // apply the kdf to derive a key and iv from the passphrase
-                    var passPhraseBytes = Encoding.UTF8.GetBytes(_passPhrase);
-                    var keyiv = new byte[keyLength + ivLength];
-                    new BCrypt().Pbkdf(passPhraseBytes, salt, rounds, keyiv);
+                    var keyiv = _sensitive.Allocate("kdf", keyLength + ivLength);
+                    new BCrypt().Pbkdf(_passPhrase, salt, rounds, keyiv);
 
-                    var key = keyiv.Take(keyLength);
-                    var iv = keyiv.Take(keyLength, ivLength);
+                    var key = _sensitive.Copy("cipher key", keyiv.AsSpan(0, keyLength));
+                    var iv = _sensitive.Copy("cipher iv", keyiv.AsSpan(keyLength, ivLength));
 
                     var cipher = cipherInfo.Cipher(key, iv);
 
@@ -146,7 +150,18 @@ namespace Renci.SshNet
 
                     try
                     {
-                        privateKeyBytes = cipher.Decrypt(cipherData, 0, privateKeyLength);
+                        // AES writes straight into a pinned array of the private section (whole blocks, as OpenSSH pads it);
+                        // the other ciphers create the array of the plaintext themselves (ChaCha20-Poly1305 prepares its state
+                        // in that call), and it is added to be cleared.
+                        if (cipher is AesCipher or AesGcmCipher && privateKeyLength % 16 == 0)
+                        {
+                            privateKeyBytes = _sensitive.Allocate("private section", privateKeyLength);
+                            _ = cipher.Decrypt(cipherData, 0, privateKeyLength, privateKeyBytes, 0);
+                        }
+                        else
+                        {
+                            privateKeyBytes = _sensitive.Add("private section", cipher.Decrypt(cipherData, 0, privateKeyLength));
+                        }
                     }
                     finally
                     {
@@ -158,7 +173,7 @@ namespace Renci.SshNet
                 }
                 else
                 {
-                    privateKeyBytes = keyReader.ReadBytes(privateKeyLength);
+                    privateKeyBytes = _sensitive.Copy("private section", keyReader.ReadSegment(privateKeyLength));
                 }
 
                 // validate private key length
@@ -199,7 +214,7 @@ namespace Renci.SshNet
                         _ = privateKeyReader.ReadBinarySegment();
 
                         // k || ENC(A)
-                        unencryptedPrivateKey = privateKeyReader.ReadBinary();
+                        unencryptedPrivateKey = _sensitive.Copy("private", privateKeyReader.ReadBinarySegment());
                         parsedKey = new ED25519Key(unencryptedPrivateKey);
                         break;
                     case "ecdsa-sha2-nistp256":
@@ -209,8 +224,8 @@ namespace Renci.SshNet
 
                         publicKey = privateKeyReader.ReadBinary();
 
-                        unencryptedPrivateKey = privateKeyReader.ReadBinary();
-                        parsedKey = new EcdsaKey(curve, publicKey, unencryptedPrivateKey.TrimLeadingZeros());
+                        unencryptedPrivateKey = _sensitive.Copy("private", TrimLeadingZeros(privateKeyReader.ReadBinarySegment()));
+                        parsedKey = new EcdsaKey(curve, publicKey, unencryptedPrivateKey);
                         break;
                     case "ssh-rsa":
                         var modulus = privateKeyReader.ReadBigInt();

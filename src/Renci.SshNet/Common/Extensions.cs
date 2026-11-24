@@ -137,6 +137,9 @@ namespace Renci.SshNet.Common
             {
                 var correctlySized = new byte[length];
                 Buffer.BlockCopy(target, 0, correctlySized, length - target.Length, target.Length);
+
+                // A private parameter of a key: the shorter copy is not left behind.
+                SensitiveArrays.Clear("rsa parameters", target);
                 return correctlySized;
             }
 

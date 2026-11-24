@@ -70,6 +70,9 @@ namespace Renci.SshNet.Security
         /// <summary>
         /// Gets the PrivateKey Bytes.
         /// </summary>
+        /// <remarks>
+        /// An array of this key that the garbage collector does not move, which <see cref="Dispose()"/> clears.
+        /// </remarks>
         public byte[] PrivateKey { get; }
 
         /// <summary>
@@ -97,7 +100,7 @@ namespace Renci.SshNet.Security
         /// </param>
         public ED25519Key(byte[] privateKeyData)
         {
-            PrivateKey = new byte[Ed25519.SecretKeySize];
+            PrivateKey = PinnedArrayPool.Allocate(Ed25519.SecretKeySize);
             PublicKey = new byte[Ed25519.PublicKeySize];
             Buffer.BlockCopy(privateKeyData, 0, PrivateKey, 0, Ed25519.SecretKeySize);
             Ed25519.GeneratePublicKey(privateKeyData, 0, PublicKey, 0);
@@ -125,6 +128,7 @@ namespace Renci.SshNet.Security
 
             if (disposing)
             {
+                SensitiveArrays.Clear("private key", PrivateKey);
                 _isDisposed = true;
             }
         }

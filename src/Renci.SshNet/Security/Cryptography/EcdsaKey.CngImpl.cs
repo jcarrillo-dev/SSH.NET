@@ -53,8 +53,12 @@ namespace Renci.SshNet.Security
 
                 if (privatekey != null)
                 {
-                    privatekey = privatekey.Pad(cord_size);
-                    PrivateKey = privatekey;
+                    // A copy of this key, which Dispose clears: the array that was given belongs to the reader of the key
+                    // file, which clears it.
+                    var d = new byte[Math.Max(cord_size, privatekey.Length)];
+                    Buffer.BlockCopy(privatekey, 0, d, d.Length - privatekey.Length, privatekey.Length);
+                    privatekey = d;
+                    PrivateKey = d;
                 }
 
                 var blobSize = sizeof(int) + sizeof(int) + qx.Length + qy.Length;
@@ -76,7 +80,15 @@ namespace Renci.SshNet.Security
                     }
                 }
 
-                _key = CngKey.Import(blob, privatekey is null ? CngKeyBlobFormat.EccPublicBlob : CngKeyBlobFormat.EccPrivateBlob);
+                try
+                {
+                    _key = CngKey.Import(blob, privatekey is null ? CngKeyBlobFormat.EccPublicBlob : CngKeyBlobFormat.EccPrivateBlob);
+                }
+                finally
+                {
+                    SensitiveArrays.Clear("private key blob", blob);
+                }
+
                 Ecdsa = new ECDsaCng(_key);
 
                 _hashAlgorithmName = KeyLength switch
@@ -129,6 +141,7 @@ namespace Renci.SshNet.Security
                 {
                     Ecdsa.Dispose();
                     _key.Dispose();
+                    SensitiveArrays.Clear("private key", PrivateKey);
                 }
             }
         }

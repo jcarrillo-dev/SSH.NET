@@ -150,7 +150,7 @@ namespace Renci.SshNet.Security
             Modulus = publicKeyData.Keys[1];
 
             RSA = RSA.Create();
-            RSA.ImportParameters(GetRSAParameters());
+            ImportParameters();
         }
 
         /// <summary>
@@ -179,7 +179,7 @@ namespace Renci.SshNet.Security
             sequenceReader.ThrowIfNotEmpty();
 
             RSA = RSA.Create();
-            RSA.ImportParameters(GetRSAParameters());
+            ImportParameters();
         }
 
         /// <summary>
@@ -203,7 +203,26 @@ namespace Renci.SshNet.Security
             InverseQ = inverseQ;
 
             RSA = RSA.Create();
-            RSA.ImportParameters(GetRSAParameters());
+            ImportParameters();
+        }
+
+        // The private parameters are cleared once they are imported: the key keeps them as its properties, which are
+        // BigInteger values that cannot be cleared, and in RSA.
+        private void ImportParameters()
+        {
+            var parameters = GetRSAParameters();
+
+            try
+            {
+                RSA.ImportParameters(parameters);
+            }
+            finally
+            {
+                foreach (var privateParameter in new[] { parameters.D, parameters.P, parameters.Q, parameters.DP, parameters.DQ, parameters.InverseQ })
+                {
+                    SensitiveArrays.Clear("rsa parameters", privateParameter);
+                }
+            }
         }
 
         internal RSAParameters GetRSAParameters()

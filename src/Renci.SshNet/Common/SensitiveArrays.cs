@@ -22,10 +22,10 @@ namespace Renci.SshNet.Common
     internal sealed class SensitiveArrays : IDisposable
     {
         [ThreadStatic]
-        private static Action<string, byte[]>? t_clearingForTesting;
+        private static Action<string, byte[]>? _clearingForTesting;
 
         [ThreadStatic]
-        private static Action<string, char[]>? t_clearingCharsForTesting;
+        private static Action<string, char[]>? _clearingCharsForTesting;
 
         private readonly List<(string Name, byte[] Array)> _arrays = [];
         private readonly List<(string Name, char[] Array)> _chars = [];
@@ -36,8 +36,8 @@ namespace Renci.SshNet.Common
         /// </summary>
         internal static Action<string, byte[]>? ClearingForTesting
         {
-            get { return t_clearingForTesting; }
-            set { t_clearingForTesting = value; }
+            get { return _clearingForTesting; }
+            set { _clearingForTesting = value; }
         }
 
         /// <summary>
@@ -45,8 +45,8 @@ namespace Renci.SshNet.Common
         /// </summary>
         internal static Action<string, char[]>? ClearingCharsForTesting
         {
-            get { return t_clearingCharsForTesting; }
-            set { t_clearingCharsForTesting = value; }
+            get { return _clearingCharsForTesting; }
+            set { _clearingCharsForTesting = value; }
         }
 
         /// <summary>
@@ -61,7 +61,7 @@ namespace Renci.SshNet.Common
                 return;
             }
 
-            t_clearingForTesting?.Invoke(name, array);
+            _clearingForTesting?.Invoke(name, array);
             array.AsSpan().Clear();
         }
 
@@ -77,7 +77,7 @@ namespace Renci.SshNet.Common
                 return;
             }
 
-            t_clearingCharsForTesting?.Invoke(name, array);
+            _clearingCharsForTesting?.Invoke(name, array);
             array.AsSpan().Clear();
         }
 

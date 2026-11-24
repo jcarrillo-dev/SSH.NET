@@ -35,7 +35,7 @@ namespace Renci.SshNet
         /// Gets the password as a sequence of bytes.
         /// </summary>
         /// <value>
-        /// The password as a sequence of bytes.
+        /// The password as a sequence of bytes, in an array of this method that <see cref="Dispose(bool)"/> clears.
         /// </value>
         internal byte[] Password
         {
@@ -55,8 +55,10 @@ namespace Renci.SshNet
         /// <exception cref="ArgumentException"><paramref name="username"/> is whitespace or <see langword="null"/>.</exception>
         /// <exception cref="ArgumentException"><paramref name="password"/> is <see langword="null"/>.</exception>
         public PasswordAuthenticationMethod(string username, string password)
-            : this(username, Encoding.UTF8.GetBytes(password))
+            : base(username)
         {
+            _password = EncodePassword(password);
+            _requestMessage = new RequestMessagePassword(ServiceName.Connection, Username, _password);
         }
 
         /// <summary>
@@ -66,13 +68,36 @@ namespace Renci.SshNet
         /// <param name="password">The password.</param>
         /// <exception cref="ArgumentException"><paramref name="username"/> is whitespace or <see langword="null"/>.</exception>
         /// <exception cref="ArgumentException"><paramref name="password"/> is <see langword="null"/>.</exception>
+        /// <remarks>
+        /// The method keeps a copy of <paramref name="password"/>, which it clears when it is disposed: the array of the
+        /// caller is not kept nor cleared.
+        /// </remarks>
         public PasswordAuthenticationMethod(string username, byte[] password)
             : base(username)
         {
+            _password = CopyPassword(password);
+            _requestMessage = new RequestMessagePassword(ServiceName.Connection, Username, _password);
+        }
+
+        // The password is kept, for as long as the method may authenticate, in an array of its own that the garbage
+        // collector does not move: an ordinary one may be moved before it is cleared, and the copy left behind is out of
+        // reach of the clearing.
+        private static byte[] EncodePassword(string password)
+        {
             ArgumentNullException.ThrowIfNull(password);
 
-            _password = password;
-            _requestMessage = new RequestMessagePassword(ServiceName.Connection, Username, _password);
+            var bytes = PinnedArrayPool.Allocate(Encoding.UTF8.GetByteCount(password));
+            _ = Encoding.UTF8.GetBytes(password, 0, password.Length, bytes, 0);
+            return bytes;
+        }
+
+        private static byte[] CopyPassword(byte[] password)
+        {
+            ArgumentNullException.ThrowIfNull(password);
+
+            var copy = PinnedArrayPool.Allocate(password.Length);
+            Buffer.BlockCopy(password, 0, copy, 0, password.Length);
+            return copy;
         }
 
         /// <summary>
@@ -179,6 +204,9 @@ namespace Renci.SshNet
                     authenticationCompleted.Dispose();
                     _authenticationCompleted = null;
                 }
+
+                // The request message refers to the same array.
+                SensitiveArrays.Clear("password", _password);
 
                 _isDisposed = true;
             }

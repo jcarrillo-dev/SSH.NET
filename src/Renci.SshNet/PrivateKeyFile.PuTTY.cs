@@ -1,6 +1,5 @@
 ﻿#nullable enable
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Security.Cryptography;
@@ -31,9 +30,16 @@ namespace Renci.SshNet
             private readonly string? _argon2Parallelism;
             private readonly byte[] _data;
             private readonly string _mac;
-            private readonly string? _passPhrase;
+            private readonly byte[]? _passPhrase;
+            private readonly SensitiveArrays _sensitive;
 
-            public PuTTY(string version, string algorithmName, string encryptionType, string comment, byte[] publicKey, string? argon2Type, string? argon2Salt, string? argon2Iterations, string? argon2Memory, string? argon2Parallelism, byte[] data, string mac, string? passPhrase)
+            // The start of what the MAC key of a version 2 file is the hash of, before the pass phrase.
+            private static ReadOnlySpan<byte> MacKeyPrefix
+            {
+                get { return "putty-private-key-file-mac-key"u8; }
+            }
+
+            public PuTTY(string version, string algorithmName, string encryptionType, string comment, byte[] publicKey, string? argon2Type, string? argon2Salt, string? argon2Iterations, string? argon2Memory, string? argon2Parallelism, byte[] data, string mac, byte[]? passPhrase, SensitiveArrays sensitive)
             {
                 _version = version;
                 _algorithmName = algorithmName;
@@ -48,6 +54,7 @@ namespace Renci.SshNet
                 _data = data;
                 _mac = mac;
                 _passPhrase = passPhrase;
+                _sensitive = sensitive;
             }
 
             /// <summary>
@@ -61,7 +68,7 @@ namespace Renci.SshNet
                 switch (_encryptionType)
                 {
                     case "aes256-cbc":
-                        if (string.IsNullOrEmpty(_passPhrase))
+                        if (_passPhrase is null || _passPhrase.Length == 0)
                         {
                             throw new SshPassPhraseNullOrEmptyException("Private key is encrypted but passphrase is empty.");
                         }
@@ -83,22 +90,26 @@ namespace Renci.SshNet
                                     Convert.ToInt32(_argon2Memory),
                                     Convert.ToInt32(_argon2Parallelism),
                                     Convert.FromHexString(_argon2Salt),
-                                    _passPhrase);
+                                    _passPhrase,
+                                    _sensitive);
 
-                                cipherKey = keyData.Take(32);
-                                cipherIV = keyData.Take(32, 16);
+                                cipherKey = _sensitive.Copy("cipher key", keyData.AsSpan(0, 32));
+                                cipherIV = _sensitive.Copy("cipher iv", keyData.AsSpan(32, 16));
 
-                                var macKey = keyData.Take(48, 32);
+                                var macKey = _sensitive.Copy("mac key", keyData.AsSpan(48, 32));
                                 hmac = new HMACSHA256(macKey);
 
                                 break;
                             case "2":
-                                keyData = V2KDF(_passPhrase);
+                                keyData = V2KDF(_passPhrase, _sensitive);
 
-                                cipherKey = keyData.Take(32);
+                                cipherKey = _sensitive.Copy("cipher key", keyData.AsSpan(0, 32));
                                 cipherIV = new byte[16];
 
-                                macKey = SHA1.HashData(Encoding.UTF8.GetBytes("putty-private-key-file-mac-key" + _passPhrase)).Take(20);
+                                var macKeyInput = _sensitive.Allocate("mac key input", MacKeyPrefix.Length + _passPhrase.Length);
+                                MacKeyPrefix.CopyTo(macKeyInput);
+                                _passPhrase.AsSpan().CopyTo(macKeyInput.AsSpan(MacKeyPrefix.Length));
+                                macKey = _sensitive.Add("mac key", SHA1.HashData(macKeyInput));
                                 hmac = new HMACSHA1(macKey);
 
                                 break;
@@ -108,7 +119,7 @@ namespace Renci.SshNet
 
                         using (var cipher = new AesCipher(cipherKey, cipherIV, AesCipherMode.CBC, pkcs7Padding: false))
                         {
-                            privateKey = cipher.Decrypt(_data);
+                            privateKey = _sensitive.Add("private section", cipher.Decrypt(_data));
                         }
 
                         break;
@@ -132,15 +143,19 @@ namespace Renci.SshNet
                         throw new SshException("Encryption " + _encryptionType + " is not supported for PuTTY key file");
                 }
 
-                byte[] macData;
-                using (var macStream = new SshDataStream(256))
+                // The data of the MAC holds the private key: it is written in an array of its exact length, as a stream that
+                // grows would leave copies behind.
+                var macData = _sensitive.Allocate(
+                    "mac data",
+                    (5 * 4) + Encoding.UTF8.GetByteCount(_algorithmName) + Encoding.UTF8.GetByteCount(_encryptionType) + Encoding.UTF8.GetByteCount(_comment) + _publicKey.Length + privateKey.Length);
+                using (var macStream = new SshDataStream(macData))
                 {
                     macStream.Write(_algorithmName, Encoding.UTF8);
                     macStream.Write(_encryptionType, Encoding.UTF8);
                     macStream.Write(_comment, Encoding.UTF8);
                     macStream.WriteBinary(_publicKey);
                     macStream.WriteBinary(privateKey);
-                    macData = macStream.ToArray();
+                    Debug.Assert(macStream.Position == macData.Length, "The data of the MAC does not fill its array.");
                 }
 
                 byte[] macValue;
@@ -167,15 +182,15 @@ namespace Renci.SshNet
                 switch (keyType)
                 {
                     case "ssh-ed25519":
-                        parsedKey = new ED25519Key(privateKeyReader.ReadBinary());
+                        parsedKey = new ED25519Key(_sensitive.Copy("private", privateKeyReader.ReadBinarySegment()));
                         break;
                     case "ecdsa-sha2-nistp256":
                     case "ecdsa-sha2-nistp384":
                     case "ecdsa-sha2-nistp521":
                         var curve = publicKeyReader.ReadString(Encoding.ASCII);
                         var pub = publicKeyReader.ReadBinary();
-                        var prv = privateKeyReader.ReadBinary();
-                        parsedKey = new EcdsaKey(curve, pub, prv.TrimLeadingZeros());
+                        var prv = _sensitive.Copy("private", TrimLeadingZeros(privateKeyReader.ReadBinarySegment()));
+                        parsedKey = new EcdsaKey(curve, pub, prv);
                         break;
                     case "ssh-rsa":
                         var exponent = publicKeyReader.ReadBigInt();
@@ -194,7 +209,8 @@ namespace Renci.SshNet
                 return parsedKey;
             }
 
-            private static byte[] Argon2(string type, int iterations, int memory, int parallelism, byte[] salt, string passPhrase)
+            // The memory of Argon2 (and what BouncyCastle derives in it) stays in its own objects, out of reach.
+            private static byte[] Argon2(string type, int iterations, int memory, int parallelism, byte[] salt, byte[] passPhrase, SensitiveArrays sensitive)
             {
                 int param;
                 switch (type)
@@ -223,8 +239,8 @@ namespace Renci.SshNet
 
                 generator.Init(a2p);
 
-                var output = new byte[80];
-                var bytes = generator.GenerateBytes(passPhrase.ToCharArray(), output);
+                var output = sensitive.Allocate("kdf", 80);
+                var bytes = generator.GenerateBytes(passPhrase, output);
 
                 if (bytes != output.Length)
                 {
@@ -234,24 +250,25 @@ namespace Renci.SshNet
                 return output;
             }
 
-            private static byte[] V2KDF(string passPhrase)
+            private static byte[] V2KDF(byte[] passPhrase, SensitiveArrays sensitive)
             {
-                var cipherKey = new List<byte>();
+                // SHA-1 of 0x00000000 and the pass phrase, then of 0x00000001 and the pass phrase.
+                var cipherKey = sensitive.Allocate("kdf", 40);
 
-                var passPhraseBytes = Encoding.UTF8.GetBytes(passPhrase);
                 for (var sequenceNumber = 0; sequenceNumber < 2; sequenceNumber++)
                 {
                     using (var sha1 = SHA1.Create())
                     {
                         var sequence = new byte[] { 0, 0, 0, (byte)sequenceNumber };
                         _ = sha1.TransformBlock(sequence, 0, 4, outputBuffer: null, 0);
-                        _ = sha1.TransformFinalBlock(passPhraseBytes, 0, passPhraseBytes.Length);
+                        _ = sha1.TransformFinalBlock(passPhrase, 0, passPhrase.Length);
                         Debug.Assert(sha1.Hash != null, "Hash is null");
-                        cipherKey.AddRange(sha1.Hash);
+                        var hash = sensitive.Add("kdf hash", sha1.Hash);
+                        Buffer.BlockCopy(hash, 0, cipherKey, sequenceNumber * 20, 20);
                     }
                 }
 
-                return cipherKey.ToArray();
+                return cipherKey;
             }
         }
     }

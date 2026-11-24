@@ -305,9 +305,13 @@ namespace Renci.SshNet.Security.Cryptography
             0x66697368, 0x53776174, 0x44796e61, 0x6d697465,
         };
 
-        // Expanded Blowfish key
+        // Expanded Blowfish key, created once (pinned) and reset for each hash: it is derived from the passphrase, and Pbkdf
+        // clears it when it returns.
         private uint[] _P;
         private uint[] _S;
+
+        // The output of each hash, as words.
+        private uint[] _buf;
 
         /// <summary>Blowfish encipher a single 64-bit block encoded as two 32-bit halves.</summary>
         /// <param name="blockArray">An array containing the two 32-bit half blocks.</param>
@@ -360,10 +364,33 @@ namespace Renci.SshNet.Security.Cryptography
         /// <summary>Initializes the Blowfish key schedule.</summary>
         private void InitializeKey()
         {
-            _P = new uint[_POrig.Length];
-            _S = new uint[_SOrig.Length];
+            _P ??= AllocateWords(_POrig.Length);
+            _S ??= AllocateWords(_SOrig.Length);
             Array.Copy(_POrig, _P, _POrig.Length);
             Array.Copy(_SOrig, _S, _SOrig.Length);
+        }
+
+        // An array that the garbage collector does not move: clearing it leaves no copy behind.
+        private static uint[] AllocateWords(int length)
+        {
+#if NET
+            return GC.AllocateArray<uint>(length, pinned: true);
+#else
+            return new uint[length];
+#endif
+        }
+
+        // The hash of 'input' in 'destination', with no other array left with it.
+        private static void HashInto(SHA512 sha512, byte[] input, byte[] destination)
+        {
+#if NET
+            var isHashed = sha512.TryComputeHash(input, destination, out _);
+            Debug.Assert(isHashed, "The destination is too short for the hash.");
+#else
+            var hash = sha512.ComputeHash(input);
+            Buffer.BlockCopy(hash, 0, destination, 0, hash.Length);
+            Common.SensitiveArrays.Clear("bcrypt", hash);
+#endif
         }
 
         /// <summary>Key the Blowfish cipher.</summary>
@@ -443,7 +470,8 @@ namespace Renci.SshNet.Security.Cryptography
                 Key(hpass);
             }
 
-            uint[] buf = new uint[_OpenBsdIv.Length];
+            _buf ??= AllocateWords(_OpenBsdIv.Length);
+            uint[] buf = _buf;
             Array.Copy(_OpenBsdIv, 0, buf, 0, _OpenBsdIv.Length);
             for (int i = 0; i < 8; i += 2)
             {
@@ -477,44 +505,70 @@ namespace Renci.SshNet.Security.Cryptography
             using (var sha512 = SHA512.Create())
             {
                 int nblocks = (output.Length + 31) / 32;
-                byte[] hpass = sha512.ComputeHash(password);
 
-                byte[] hsalt = new byte[64];
+                // What is derived from the passphrase, in arrays that the garbage collector does not move, cleared when this
+                // returns.
+                byte[] hpass = Common.PinnedArrayPool.Allocate(64);
+                byte[] hsalt = Common.PinnedArrayPool.Allocate(64);
                 byte[] block_b = new byte[4];
-                byte[] outBytes = new byte[32];
-                byte[] tmp = new byte[32];
-                for (int block = 1; block <= nblocks; block++)
+                byte[] outBytes = Common.PinnedArrayPool.Allocate(32);
+                byte[] tmp = Common.PinnedArrayPool.Allocate(32);
+
+                try
                 {
-                    // Block count is in big endian
-                    block_b[0] = (byte)((block >> 24) & 0xFF);
-                    block_b[1] = (byte)((block >> 16) & 0xFF);
-                    block_b[2] = (byte)((block >> 8) & 0xFF);
-                    block_b[3] = (byte)(block & 0xFF);
+                    HashInto(sha512, password, hpass);
 
-                    hsalt = sha512.ComputeHash(AppendArrays(salt, block_b));
-                    Hash(hpass, hsalt, outBytes);
-                    Array.Copy(outBytes, 0, tmp, 0, outBytes.Length);
-
-                    for (int round = 1; round < rounds; round++)
+                    for (int block = 1; block <= nblocks; block++)
                     {
-                        hsalt = sha512.ComputeHash(tmp);
-                        Hash(hpass, hsalt, tmp);
+                        // Block count is in big endian
+                        block_b[0] = (byte)((block >> 24) & 0xFF);
+                        block_b[1] = (byte)((block >> 16) & 0xFF);
+                        block_b[2] = (byte)((block >> 8) & 0xFF);
+                        block_b[3] = (byte)(block & 0xFF);
 
-                        for (int i = 0; i < tmp.Length; i++)
+                        HashInto(sha512, AppendArrays(salt, block_b), hsalt);
+                        Hash(hpass, hsalt, outBytes);
+                        Array.Copy(outBytes, 0, tmp, 0, outBytes.Length);
+
+                        for (int round = 1; round < rounds; round++)
                         {
-                            outBytes[i] ^= tmp[i];
+                            HashInto(sha512, tmp, hsalt);
+                            Hash(hpass, hsalt, tmp);
+
+                            for (int i = 0; i < tmp.Length; i++)
+                            {
+                                outBytes[i] ^= tmp[i];
+                            }
                         }
-                    }
 
-                    for (int i = 0; i < outBytes.Length; i++)
-                    {
-                        int idx = i * nblocks + (block - 1);
-                        if (idx < output.Length)
+                        for (int i = 0; i < outBytes.Length; i++)
                         {
-                            output[idx] = outBytes[i];
+                            int idx = i * nblocks + (block - 1);
+                            if (idx < output.Length)
+                            {
+                                output[idx] = outBytes[i];
+                            }
                         }
                     }
                 }
+                finally
+                {
+                    Common.SensitiveArrays.Clear("bcrypt", hpass);
+                    Common.SensitiveArrays.Clear("bcrypt", hsalt);
+                    Common.SensitiveArrays.Clear("bcrypt", outBytes);
+                    Common.SensitiveArrays.Clear("bcrypt", tmp);
+                    ClearWords(_P);
+                    ClearWords(_S);
+                    ClearWords(_buf);
+                }
+            }
+        }
+
+        private static void ClearWords(uint[] words)
+        {
+            if (words is not null)
+            {
+                Array.Clear(words, 0, words.Length);
             }
         }
 

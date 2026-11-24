@@ -377,5 +377,20 @@ namespace Renci.SshNet.Common
 
             return data;
         }
+
+        /// <summary>
+        /// Reads the next <paramref name="length"/> bytes of the SSH data stream as a view over the underlying buffer, without
+        /// a copy (for key material, which a copy would leave behind).
+        /// </summary>
+        /// <param name="length">The number of bytes to read.</param>
+        /// <returns>The bytes read.</returns>
+        internal ArraySegment<byte> ReadSegment(int length)
+        {
+            var data = GetRemainingBuffer().Slice(0, length);
+
+            Position += length;
+
+            return data;
+        }
     }
 }

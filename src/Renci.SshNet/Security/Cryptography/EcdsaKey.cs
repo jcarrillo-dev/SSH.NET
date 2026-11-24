@@ -225,17 +225,44 @@ namespace Renci.SshNet.Security
 
             _ = sequenceReader.ReadInteger(); // skip version
 
-            var privatekey = sequenceReader.ReadOctetString().TrimLeadingZeros();
+            // Without a copy: DER keeps it in one piece. The key keeps a copy of its own; the one that is given to it here is
+            // cleared.
+            if (!sequenceReader.TryReadPrimitiveOctetString(out var octets))
+            {
+                throw new SshException("The private key of the ECDSA key is not a primitive octet string.");
+            }
 
-            var s0 = sequenceReader.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, isConstructed: true));
-            var curve = s0.ReadObjectIdentifier();
+            var privatekey = TrimLeadingZeros(octets.Span);
 
-            var s1 = sequenceReader.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 1, isConstructed: true));
-            var pubkey = s1.ReadBitString(out _);
+            try
+            {
+                var s0 = sequenceReader.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 0, isConstructed: true));
+                var curve = s0.ReadObjectIdentifier();
 
-            sequenceReader.ThrowIfNotEmpty();
+                var s1 = sequenceReader.ReadSequence(new Asn1Tag(TagClass.ContextSpecific, 1, isConstructed: true));
+                var pubkey = s1.ReadBitString(out _);
 
-            _impl = Import(curve, pubkey, privatekey);
+                sequenceReader.ThrowIfNotEmpty();
+
+                _impl = Import(curve, pubkey, privatekey);
+            }
+            finally
+            {
+                SensitiveArrays.Clear("private scalar", privatekey);
+            }
+        }
+
+        // The bytes of the scalar without its leading zeros, in an array (all zeros are kept as they are).
+        private static byte[] TrimLeadingZeros(ReadOnlySpan<byte> value)
+        {
+            var start = 0;
+
+            while (start < value.Length && value[start] == 0)
+            {
+                start++;
+            }
+
+            return (start == value.Length ? value : value.Slice(start)).ToArray();
         }
 
 #pragma warning disable CA1859 // Use concrete types when possible for improved performance
