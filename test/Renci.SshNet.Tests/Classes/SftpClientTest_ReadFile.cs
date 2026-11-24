@@ -175,21 +175,24 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestMethod]
-        public void ReadFile_TheServerAnswersMoreThanAsked_NothingPastTheRangeIsWritten()
+        [DataRow(5000L + 23500L, 23000L)]
+        [DataRow(5000L + 10000L, 9000L)]
+        public void ReadFile_TheServerAnswersMoreThanAsked_NothingPastWhatWasAskedIsWritten(long endOfTheRead, long written)
         {
             var file = FileOfLength(100000);
             Connect(file);
 
-            // The read that gets to the end of the range is answered with 100 bytes more.
-            _server.ExtraBytesFor = 5000 + 23500;
+            // The read that ends at endOfTheRead (the last one of the range, or one in the middle) is answered with 100
+            // bytes more: the read fails there, and what was written before it is all that was asked for.
+            _server.ExtraBytesFor = (ulong)endOfTheRead;
             _server.ExtraBytes = 100;
             using var output = new CapturingStream();
 
             var ex = Assert.Throws<SshException>(() => _client.ReadFile(Path, 5000, 23500, output));
 
             Assert.AreEqual("The server returned more data than was requested.", ex.Message);
-            Assert.IsTrue(output.Content.Length <= 23500, $"{output.Content.Length} bytes were written for a range of 23500.");
-            CollectionAssert.AreEqual(file.AsSpan(5000, (int)output.Content.Length).ToArray(), output.Content.ToArray());
+            Assert.AreEqual(written, output.Content.Length, "Bytes were written past what was asked for.");
+            CollectionAssert.AreEqual(file.AsSpan(5000, (int)written).ToArray(), output.Content.ToArray());
             Assert.AreEqual(1, _server.Closes, "The handle is still closed.");
             AssertCleared(output);
         }
@@ -212,6 +215,31 @@ namespace Renci.SshNet.Tests.Classes
 
             Assert.AreSame(failure, ex);
             Assert.AreEqual(1, _server.Closes, "The handle is still closed.");
+            AssertCleared(output);
+        }
+
+        [TestMethod]
+        public void ReadFile_TheOutputThrowsAndTheCloseFailsWithInvalidOperationException_ItsExceptionIsThrown()
+        {
+            Connect(FileOfLength(100000));
+
+            // The close request fails as it does when the channel closes between the check of the channel and the send
+            // of the request.
+            _server.CloseFailure = new InvalidOperationException("The session is not open.");
+            var failure = new IOException("The disk is full.");
+            using var output = new CapturingStream();
+            output.BeforeWrite = index =>
+            {
+                if (index == 2)
+                {
+                    throw failure;
+                }
+            };
+
+            var ex = Assert.Throws<IOException>(() => _client.ReadFile(Path, 5000, 23500, output));
+
+            Assert.AreSame(failure, ex);
+            Assert.AreEqual(1, _server.Closes, "The handle was not closed.");
             AssertCleared(output);
         }
 
@@ -427,6 +455,9 @@ namespace Renci.SshNet.Tests.Classes
 
             public int ExtraBytes { get; set; }
 
+            /// <summary>Gets or sets the exception that the send of a close request throws.</summary>
+            public Exception CloseFailure { get; set; }
+
             public IConnectionInfo ConnectionInfo => connectionInfo;
 
             public event EventHandler<MessageEventArgs<ChannelCloseMessage>> ChannelCloseReceived;
@@ -547,6 +578,11 @@ namespace Renci.SshNet.Tests.Classes
                         if (Closes++ == 0)
                         {
                             ReadsUnansweredAtClose = Reads.Count - _answeredReads;
+                        }
+
+                        if (CloseFailure is not null)
+                        {
+                            throw CloseFailure;
                         }
 
                         Answer(new SftpStatusResponse(3) { ResponseId = id, StatusCode = StatusCode.Ok });
