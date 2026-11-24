@@ -30,8 +30,17 @@ namespace Renci.SshNet
 
         private readonly object _sync = new object();
 
+        // Serializes the access to _writeBuffer from Write, Flush and Dispose: another thread may dispose the stream while a
+        // write is in progress, and the buffer is a struct whose offsets would be corrupted by two concurrent updates. It is
+        // never held while sending: Dispose must not wait for a send that the server does not accept.
+        private readonly Lock _writeLock = new Lock();
+
         private System.Net.ArrayBuffer _readBuffer;
         private System.Net.ArrayBuffer _writeBuffer;
+
+        // Whether a Flush is sending the active bytes of _writeBuffer: SendData reads them until it returns, so nobody else
+        // clears or discards them, and that Flush clears them when SendData returns.
+        private bool _isFlushing;
 
         private bool _disposed;
 
@@ -241,26 +250,42 @@ namespace Renci.SshNet
         /// <inheritdoc/>
         public override void Flush()
         {
-            try
+            byte[] buffer;
+            int offset;
+            int count;
+
+            lock (_writeLock)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
 
-                if (_writeBuffer.ActiveLength > 0)
+                count = _writeBuffer.ActiveLength;
+                if (count == 0)
                 {
-                    _channel.SendData(
-                        _writeBuffer.DangerousGetUnderlyingBuffer(),
-                        _writeBuffer.ActiveStartOffset,
-                        _writeBuffer.ActiveLength);
+                    return;
                 }
+
+                buffer = _writeBuffer.DangerousGetUnderlyingBuffer();
+                offset = _writeBuffer.ActiveStartOffset;
+                _isFlushing = true;
+            }
+
+            try
+            {
+                _channel.SendData(buffer, offset, count);
             }
             finally
             {
                 // What was written may be a password typed into the shell: do not keep it in the reused buffer. Also when
-                // sending fails (a later Flush would send it again) or the stream is already disposed (it will not be sent).
-                ClearWriteBuffer();
+                // sending fails (a later Flush would send it again) or the stream was disposed meanwhile (it will not be sent).
+                lock (_writeLock)
+                {
+                    _isFlushing = false;
+                    ClearWriteBuffer();
+                }
             }
         }
 
+        // Called with _writeLock held.
         private void ClearWriteBuffer()
         {
             _writeBuffer.ActiveSpan.Clear();
@@ -907,20 +932,39 @@ namespace Renci.SshNet
 
             while (!buffer.IsEmpty)
             {
-                if (_writeBuffer.AvailableLength == 0)
+                var bytesCopied = CopyToWriteBuffer(buffer);
+                if (bytesCopied == 0)
                 {
                     Flush();
                 }
+                else
+                {
+                    buffer = buffer.Slice(bytesCopied);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Copies to the write buffer as much of <paramref name="buffer"/> as fits.
+        /// </summary>
+        /// <param name="buffer">The bytes to write.</param>
+        /// <returns>The number of bytes copied: <c>0</c> when the write buffer is full.</returns>
+        /// <exception cref="ObjectDisposedException">The stream is closed.</exception>
+        private int CopyToWriteBuffer(ReadOnlySpan<byte> buffer)
+        {
+            lock (_writeLock)
+            {
+                // Checked under the lock: what is copied before a Dispose on another thread is cleared by it, and nothing
+                // is copied afterwards.
+                ObjectDisposedException.ThrowIf(_disposed, this);
 
                 var bytesToCopy = Math.Min(buffer.Length, _writeBuffer.AvailableLength);
-
-                Debug.Assert(bytesToCopy > 0);
 
                 buffer.Slice(0, bytesToCopy).CopyTo(_writeBuffer.AvailableSpan);
 
                 _writeBuffer.Commit(bytesToCopy);
 
-                buffer = buffer.Slice(bytesToCopy);
+                return bytesToCopy;
             }
         }
 
@@ -952,20 +996,15 @@ namespace Renci.SshNet
 
             while (!buffer.IsEmpty)
             {
-                if (_writeBuffer.AvailableLength == 0)
+                var bytesCopied = CopyToWriteBuffer(buffer.Span);
+                if (bytesCopied == 0)
                 {
                     await FlushAsync(cancellationToken).ConfigureAwait(false);
                 }
-
-                var bytesToCopy = Math.Min(buffer.Length, _writeBuffer.AvailableLength);
-
-                Debug.Assert(bytesToCopy > 0);
-
-                buffer.Slice(0, bytesToCopy).CopyTo(_writeBuffer.AvailableMemory);
-
-                _writeBuffer.Commit(bytesToCopy);
-
-                buffer = buffer.Slice(bytesToCopy);
+                else
+                {
+                    buffer = buffer.Slice(bytesCopied);
+                }
             }
         }
 
@@ -1030,9 +1069,16 @@ namespace Renci.SshNet
             // deliver data received before the event handler was removed (Channel_DataReceived takes the lock).
             _channel.Dispose();
 
-            // Bytes written but not flushed are never sent now. Only after closing the channel: a SendData waiting for
-            // window space on another thread fails when the channel closes, and clearing before that would send zeros.
-            ClearWriteBuffer();
+            // Bytes written but not flushed are never sent now. A Flush still sending on another thread owns the bytes it
+            // sends until SendData returns (it fails when the channel closes, or when the blocked send is interrupted) and
+            // clears them itself: they are not cleared or discarded under it, and its send is not waited for.
+            lock (_writeLock)
+            {
+                if (!_isFlushing)
+                {
+                    ClearWriteBuffer();
+                }
+            }
 
             base.Dispose(disposing);
         }
