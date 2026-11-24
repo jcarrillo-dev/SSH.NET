@@ -45,15 +45,54 @@ namespace Renci.SshNet.Tests.Classes.Common
 #if NET
         // The bytes read from a file wait in this array until they are consumed: if the garbage collector moved it, the
         // old copy would stay in the memory it leaves behind, out of reach of any clearing.
+        // The arrays that the pool keeps of that length are rented first: the array of the owner is created now, after the
+        // witness. An array that the pool kept from an earlier test may be old enough to report the generation of a pinned
+        // one, so the test would pass whatever the pool creates.
         [TestMethod]
         public void TheArray_IsPinned()
         {
-            var witness = Renci.SshNet.Tests.Common.PinnedArrayAssert.CreateWitness();
-            var owner = CreateOwner(new byte[40000]);
+            const int length = 40000;
+            var kept = new byte[RetainedCount(length)][];
 
-            Renci.SshNet.Tests.Common.PinnedArrayAssert.IsPinned(UnderlyingArray(owner), witness, "The array is not pinned.");
+            for (var i = 0; i < kept.Length; i++)
+            {
+                kept[i] = PinnedArrayPool.Rent(length);
+            }
 
-            owner.Dispose();
+            try
+            {
+                Assert.AreEqual(0, RetainedCount(length), "The pool was expected to have no array of this length left.");
+
+                var witness = Renci.SshNet.Tests.Common.PinnedArrayAssert.CreateWitness();
+                var owner = CreateOwner(new byte[length]);
+
+                Renci.SshNet.Tests.Common.PinnedArrayAssert.IsPinned(UnderlyingArray(owner), witness, "The array is not pinned.");
+
+                owner.Dispose();
+            }
+            finally
+            {
+                foreach (var keptArray in kept)
+                {
+                    PinnedArrayPool.Return(keptArray);
+                }
+            }
+        }
+
+        // The arrays that the pool keeps for reuse of the length it hands out for minimumLength.
+        private static int RetainedCount(int minimumLength)
+        {
+            var retained = (int[])typeof(PinnedArrayPool).GetField("Retained", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+            var length = PinnedArrayPool.MinimumLength;
+            var index = 0;
+
+            while (length < minimumLength)
+            {
+                length <<= 1;
+                index++;
+            }
+
+            return retained[index];
         }
 #endif
 
