@@ -1,6 +1,5 @@
 ﻿#nullable enable
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -2502,9 +2501,11 @@ namespace Renci.SshNet
             }
 
             // The below is effectively sftpStream.CopyTo{Async}(output) with consideration
-            // for downloadCallback/asyncResult.
+            // for downloadCallback/asyncResult. The file goes through an array that the garbage collector does not move and
+            // that is cleared when it is given back: one of the shared pool kept the file in the clear.
 
-            var buffer = ArrayPool<byte>.Shared.Rent(81920);
+            const int BufferLength = 81920;
+            var buffer = PinnedArrayPool.Rent(BufferLength);
             try
             {
                 ulong totalBytesRead = 0;
@@ -2518,11 +2519,11 @@ namespace Renci.SshNet
 
                     var bytesRead = isAsync
 #if NET
-                        ? await sftpStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)
+                        ? await sftpStream.ReadAsync(buffer.AsMemory(0, BufferLength), cancellationToken).ConfigureAwait(false)
 #else
-                        ? await sftpStream.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false)
+                        ? await sftpStream.ReadAsync(buffer, 0, BufferLength, cancellationToken).ConfigureAwait(false)
 #endif
-                        : sftpStream.Read(buffer, 0, buffer.Length);
+                        : sftpStream.Read(buffer, 0, BufferLength);
 
                     if (bytesRead == 0)
                     {
@@ -2554,7 +2555,7 @@ namespace Renci.SshNet
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                PinnedArrayPool.Return(buffer);
 
                 if (isAsync)
                 {

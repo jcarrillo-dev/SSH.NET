@@ -526,6 +526,78 @@ namespace Renci.SshNet.Sftp
             return TaskToAsyncResult.End<int>(asyncResult);
         }
 
+#if NET
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The file goes to <paramref name="destination"/> through an array that the garbage collector does not move and
+        /// that is cleared when the copy ends: the one of the shared pool that <see cref="Stream.CopyTo(Stream, int)"/>
+        /// uses kept the file in the clear.
+        /// </remarks>
+        public override void CopyTo(Stream destination, int bufferSize)
+        {
+            ValidateCopyToArguments(destination, bufferSize);
+
+            var buffer = PinnedArrayPool.Rent(bufferSize);
+
+            try
+            {
+                int bytesRead;
+
+                while ((bytesRead = Read(buffer, 0, bufferSize)) != 0)
+                {
+                    destination.Write(buffer, 0, bytesRead);
+                }
+            }
+            finally
+            {
+                PinnedArrayPool.Return(buffer);
+            }
+        }
+#endif
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The file goes to <paramref name="destination"/> through an array that the garbage collector does not move and
+        /// that is cleared when the copy ends: the one of the shared pool that
+        /// <see cref="Stream.CopyToAsync(Stream, int, CancellationToken)"/> uses kept the file in the clear.
+        /// </remarks>
+        public override async Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+        {
+#if NET
+            ValidateCopyToArguments(destination, bufferSize);
+#else
+            ArgumentNullException.ThrowIfNull(destination);
+
+            if (bufferSize <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(bufferSize), bufferSize, "The buffer size must be positive.");
+            }
+#endif
+
+            var buffer = PinnedArrayPool.Rent(bufferSize);
+
+            try
+            {
+                int bytesRead;
+
+#if NET
+                while ((bytesRead = await ReadAsync(buffer.AsMemory(0, bufferSize), cancellationToken).ConfigureAwait(false)) != 0)
+                {
+                    await destination.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
+                }
+#else
+                while ((bytesRead = await ReadAsync(buffer, 0, bufferSize, cancellationToken).ConfigureAwait(false)) != 0)
+                {
+                    await destination.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
+                }
+#endif
+            }
+            finally
+            {
+                PinnedArrayPool.Return(buffer);
+            }
+        }
+
         /// <inheritdoc/>
         public override void Write(byte[] buffer, int offset, int count)
         {
