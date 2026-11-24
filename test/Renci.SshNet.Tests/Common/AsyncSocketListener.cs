@@ -173,6 +173,12 @@ namespace Renci.SshNet.Tests.Common
                 return;
             }
 
+            // A test sends what the server answers in several small writes, often from the Connected event: with Nagle's
+            // algorithm, each one after the first waits for the client to acknowledge the previous one, and the client may
+            // delay that acknowledgement (40 ms on Linux). A client that waits for the answer with a shorter timeout, as the
+            // tests of the HTTP proxy do (20 ms), then times out now and then.
+            handler.NoDelay = true;
+
             // Signal new connection
             SignalConnected(handler);
 
