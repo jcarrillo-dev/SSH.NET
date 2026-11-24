@@ -79,5 +79,18 @@ namespace Renci.SshNet.Tests.Classes
             Assert.AreEqual($"Command '{_commandText}' timed out. (CommandTimeout: {_sshCommand.CommandTimeout}).", exception.Message);
             _channelSessionMock.Verify(p => p.SendExecRequest(It.IsAny<string>()), Times.Never);
         }
+
+        // The timeout ends the open by canceling it: the exception carries that cancellation, which is not the one of a
+        // token of the caller (there is none).
+        [TestMethod]
+        public void ExecuteShouldThrowSshOperationTimeoutExceptionWithTheCancellationOfTheOpenAsItsInnerException()
+        {
+            _sshCommand.CommandTimeout = TimeSpan.FromMilliseconds(200);
+
+            var exception = Assert.ThrowsExactly<SshOperationTimeoutException>(_sshCommand.Execute);
+
+            var inner = Assert.IsInstanceOfType<OperationCanceledException>(exception.InnerException);
+            Assert.IsTrue(inner.CancellationToken.IsCancellationRequested, "The inner exception is not the cancellation of the open.");
+        }
     }
 }
