@@ -243,17 +243,27 @@ namespace Renci.SshNet.Tests.Classes
             AssertCleared(output);
         }
 
+        // The callback reports, after each write and on the thread that reads, what has been written so far: in order, and
+        // without a work item of the thread pool for each answer.
         [TestMethod]
-        public void ReadFile_ReportsTheBytesRead()
+        public void ReadFile_ReportsTheBytesReadAfterEachWriteOnTheCallingThread()
         {
             Connect(FileOfLength(100000));
             using var output = new CapturingStream();
-            long reported = 0;
+            var reports = new List<(ulong Reported, long Written, int Thread)>();
 
-            var read = _client.ReadFile(Path, 5000, 23500, output, r => InterlockedMax(ref reported, (long)r));
+            var read = _client.ReadFile(Path, 5000, 23500, output, r => reports.Add((r, output.Content.Length, Environment.CurrentManagedThreadId)));
 
             Assert.AreEqual(23500, read);
-            Assert.IsTrue(SpinWait.SpinUntil(() => Interlocked.Read(ref reported) == 23500, Bound), $"The callback reported {Interlocked.Read(ref reported)} bytes at most.");
+            Assert.AreEqual(output.Arrays.Count, reports.Count, "There is not one report for each write when ReadFile returns.");
+
+            foreach (var (reported, written, thread) in reports)
+            {
+                Assert.AreEqual((ulong)written, reported, "A report does not say what had been written when it was made.");
+                Assert.AreEqual(Environment.CurrentManagedThreadId, thread, "The callback ran on another thread.");
+            }
+
+            Assert.AreEqual(23500UL, reports[^1].Reported);
         }
 
         [TestMethod]
@@ -346,15 +356,6 @@ namespace Renci.SshNet.Tests.Classes
             }
 
             return file;
-        }
-
-        private static void InterlockedMax(ref long target, long value)
-        {
-            long current;
-
-            while ((current = Interlocked.Read(ref target)) < value && Interlocked.CompareExchange(ref target, value, current) != current)
-            {
-            }
         }
 
 #pragma warning disable IDE0022 // Use block body for method
