@@ -252,10 +252,21 @@ namespace Renci.SshNet.Tests.Classes
             using var output = new CapturingStream();
             var reports = new List<(ulong Reported, long Written, int Thread)>();
 
-            var read = _client.ReadFile(Path, 5000, 23500, output, r => reports.Add((r, output.Content.Length, Environment.CurrentManagedThreadId)));
+            // Under a lock: a callback that ran on the thread pool would run on several threads at once.
+            var read = _client.ReadFile(Path, 5000, 23500, output, r =>
+            {
+                lock (reports)
+                {
+                    reports.Add((r, output.Content.Length, Environment.CurrentManagedThreadId));
+                }
+            });
 
             Assert.AreEqual(23500, read);
-            Assert.AreEqual(output.Arrays.Count, reports.Count, "There is not one report for each write when ReadFile returns.");
+
+            lock (reports)
+            {
+                Assert.AreEqual(output.Arrays.Count, reports.Count, "There is not one report for each write when ReadFile returns.");
+            }
 
             foreach (var (reported, written, thread) in reports)
             {
