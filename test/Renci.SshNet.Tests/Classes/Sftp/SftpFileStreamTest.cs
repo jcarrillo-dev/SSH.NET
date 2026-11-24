@@ -246,6 +246,26 @@ namespace Renci.SshNet.Tests.Classes.Sftp
             Assert.IsTrue(SpinWait.SpinUntil(() => rentedArray.AsSpan().IndexOfAnyExcept((byte)0) < 0, TimeSpan.FromSeconds(5)), "The answer that arrived after Dispose was left with the file data in it.");
         }
 
+        [TestMethod]
+        public void Read_AnswerWithMoreThanWasAskedFor_Throws()
+        {
+            var sessionMock = new Mock<ISftpSession>();
+
+            sessionMock.Setup(s => s.CalculateOptimalReadLength(It.IsAny<uint>())).Returns<uint>(x => x);
+            sessionMock.Setup(s => s.CalculateOptimalWriteLength(It.IsAny<uint>(), It.IsAny<byte[]>())).Returns<uint, byte[]>((x, _) => x);
+            sessionMock.Setup(s => s.IsOpen).Returns(true);
+            sessionMock.Setup(s => s.RequestReadAsync(It.IsAny<byte[]>(), It.IsAny<ulong>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                       .Returns<byte[], ulong, uint, CancellationToken>((_, _, count, _) => Task.FromResult(CreateOwner(new byte[count + 10])));
+
+            SetupRemoteSize(sessionMock, 4096);
+
+            var s = SftpFileStream.Open(sessionMock.Object, "file.txt", FileMode.Open, FileAccess.Read, bufferSize: 1024);
+
+            var ex = Assert.ThrowsExactly<SshException>(() => s.Read(new byte[100], 0, 100));
+
+            Assert.AreEqual("The server returned more data than was requested.", ex.Message);
+        }
+
         private static ReadOnlyMemoryOwner CreateOwner(byte[] content)
         {
             var buffer = new System.Net.ArrayBuffer(content.Length, usePool: true);

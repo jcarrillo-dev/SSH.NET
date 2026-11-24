@@ -1160,7 +1160,7 @@ namespace Renci.SshNet
         /// <param name="offset">Position in the remote file of the first byte read.</param>
         /// <param name="length">The number of bytes to read.</param>
         /// <param name="output">Stream the bytes are written to, from its current position.</param>
-        /// <param name="readCallback">The callback to invoke with the number of bytes read so far (from <paramref name="offset"/>).</param>
+        /// <param name="readCallback">The callback to invoke with the number of bytes read so far (from <paramref name="offset"/>), on the calling thread after each write to <paramref name="output"/>.</param>
         /// <returns>
         /// The number of bytes read: <paramref name="length"/>, or fewer if the file ends before the end of the range.
         /// </returns>
@@ -1183,14 +1183,7 @@ namespace Renci.SshNet
             ArgumentNullException.ThrowIfNull(output);
             CheckDisposed();
 
-            IProgress<DownloadFileProgressReport>? progress = null;
-
-            if (readCallback != null)
-            {
-                progress = new ThreadPoolProgress<DownloadFileProgressReport>(r => readCallback(r.TotalBytesDownloaded));
-            }
-
-            return InternalReadFile(path, offset, length, output, progress);
+            return InternalReadFile(path, offset, length, output, readCallback);
         }
 
         /// <inheritdoc/>
@@ -2722,7 +2715,7 @@ namespace Renci.SshNet
         }
 #pragma warning restore CA1849 // Call async methods when in an async method
 
-        private long InternalReadFile(string path, long offset, long length, Stream output, IProgress<DownloadFileProgressReport>? progress)
+        private long InternalReadFile(string path, long offset, long length, Stream output, Action<ulong>? readCallback)
         {
             var session = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
@@ -2749,7 +2742,9 @@ namespace Renci.SshNet
 
             try
             {
-                bytesRead = CopyRange(reader, length, output, progress);
+                // No request goes past the end of the range and the reader fails on an answer with more data than was
+                // asked for: nothing past the range reaches the output.
+                bytesRead = CopyRange(reader, output, readCallback);
                 isRead = true;
             }
             finally
@@ -2773,7 +2768,9 @@ namespace Renci.SshNet
             return bytesRead;
         }
 
-        private static long CopyRange(SftpFileStream.SftpFileReader reader, long length, Stream output, IProgress<DownloadFileProgressReport>? progress)
+        // The bytes are written on the calling thread, so the callback runs there too, in order, after each write: without
+        // a work item of the thread pool for each answer, and never after ReadFile returns.
+        private static long CopyRange(SftpFileStream.SftpFileReader reader, Stream output, Action<ulong>? readCallback)
         {
             long bytesRead = 0;
 
@@ -2787,21 +2784,11 @@ namespace Renci.SshNet
                     return bytesRead;
                 }
 
-                // No request goes past the end of the range, so a server that answers this is not following the
-                // protocol: nothing past the range is written.
-                if (data.Length > length - bytesRead)
-                {
-                    throw new SshException("The server returned more data than was requested.");
-                }
-
                 data.WriteTo(output);
 
                 bytesRead += data.Length;
 
-                progress?.Report(new DownloadFileProgressReport()
-                {
-                    TotalBytesDownloaded = (ulong)bytesRead
-                });
+                readCallback?.Invoke((ulong)bytesRead);
             }
         }
 

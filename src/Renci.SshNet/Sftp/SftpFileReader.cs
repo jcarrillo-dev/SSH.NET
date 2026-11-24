@@ -103,6 +103,14 @@ namespace Renci.SshNet.Sftp
                         return data;
                     }
 
+                    if (data.Length > request.Count)
+                    {
+                        // The protocol does not allow it, and the offset of the next request would no longer be where
+                        // this one ends: nothing that was not asked for is handed on. The data stays with its request
+                        // and is cleared when the reader is disposed.
+                        throw new SshException("The server returned more data than was requested.");
+                    }
+
                     _ = _requests.Remove(_offset);
 
                     _offset += (ulong)data.Length;
