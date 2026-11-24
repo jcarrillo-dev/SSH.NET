@@ -252,6 +252,23 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestMethod]
+        public void Dispose_AfterAFlush_ClearsTheBytesWrittenButNotFlushed()
+        {
+            var shellStream = CreateShellStream();
+            _channelSessionMock.Setup(p => p.SendData(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>()));
+            _channelSessionMock.Setup(p => p.Dispose());
+            var sent = _encoding.GetBytes("sent");
+            var secret = _encoding.GetBytes("s3cr3t-password");
+            shellStream.Write(sent, 0, sent.Length);
+            shellStream.Flush();
+            shellStream.Write(secret, 0, secret.Length);
+
+            shellStream.Dispose();
+
+            Assert.IsTrue(IsWriteBufferClear(shellStream), "The bytes written after a flush are still in the write buffer after Dispose.");
+        }
+
+        [TestMethod]
         public void Flush_WaitingForTheRemoteWindow_DisposeOnAnotherThread_LeavesTheBytesBeingSentToTheFlush()
         {
             // A real session channel whose remote window is exhausted, as with a server that stopped reading: it never adjusts
