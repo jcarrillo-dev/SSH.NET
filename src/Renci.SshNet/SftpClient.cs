@@ -2807,7 +2807,8 @@ namespace Renci.SshNet
 
         // The read failed: its exception is the one thrown. The handle is still closed if the channel is open, so that
         // it does not stay open on the server; if the close fails too, it is for the same cause (the channel or the
-        // session went away meanwhile).
+        // session went away meanwhile). The channel can also close between the check and the send of the close request,
+        // which then fails with InvalidOperationException ("The session is not open.", or ObjectDisposedException).
         private static void CloseAfterFailedRead(ISftpSession session, byte[] handle)
         {
             if (!session.IsOpen)
@@ -2819,7 +2820,7 @@ namespace Renci.SshNet
             {
                 session.RequestClose(handle);
             }
-            catch (Exception ex) when (ex is SshException or ObjectDisposedException)
+            catch (Exception ex) when (ex is SshException or InvalidOperationException)
             {
                 session.SessionLoggerFactory.CreateLogger<SftpClient>().LogInformation(ex, "Closing the handle after a failed read failed too.");
             }
