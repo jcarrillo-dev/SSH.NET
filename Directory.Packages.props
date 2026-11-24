@@ -17,7 +17,6 @@
     <PackageVersion Include="Moq" Version="4.21.0" />
     <PackageVersion Include="Nerdbank.GitVersioning" Version="3.10.94" />
     <PackageVersion Include="PolySharp" Version="1.16.0" />
-    <PackageVersion Include="SonarAnalyzer.CSharp" Version="10.35.0.4138" />
     <PackageVersion Include="StyleCop.Analyzers" Version="1.2.0-beta.556" />
     <PackageVersion Include="System.Formats.Asn1" Version="10.0.15" />
     <PackageVersion Include="Testcontainers" Version="4.16.0" />
