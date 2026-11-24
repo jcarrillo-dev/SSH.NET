@@ -30,7 +30,7 @@ namespace Renci.SshNet.Tests.Classes
     /// records them.
     /// </summary>
     [TestClass]
-    public class SftpClientTest_ReadFile
+    public partial class SftpClientTest_ReadFile
     {
         // With this buffer size each read request asks for 1000 bytes: 13 bytes go to the fields of SSH_FXP_DATA.
         private const uint BufferSize = 1013;
