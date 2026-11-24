@@ -2252,7 +2252,14 @@ namespace Renci.SshNet
             _isDisconnecting = false;
             _isAuthenticated = false;
             _exception = null;
-            _receiveBuffer.DiscardAll();
+            ClearReceiveBuffer();
+        }
+
+        // What is left in the receive buffer when a connection ends is a packet that was not received whole: its first block
+        // was decrypted to read its length, and holds the start of a message in the clear.
+        private void ClearReceiveBuffer()
+        {
+            _receiveBuffer.DiscardAndClear(_receiveBuffer.ActiveLength);
         }
 
         private static SshConnectionException CreateConnectionAbortedByServerException()
@@ -2383,6 +2390,9 @@ namespace Renci.SshNet
                     messageListenerCompleted.Dispose();
                     _messageListenerCompleted = null;
                 }
+
+                // Disconnect waited for the message listener, the only one that uses the buffer, to stop.
+                ClearReceiveBuffer();
 
                 _disposed = true;
             }
