@@ -267,7 +267,7 @@ namespace Renci.SshNet.Tests.Classes
             {
                 if (key is EcdsaKey)
                 {
-                    names.Add("private");
+                    names.Add("private scalar");
                 }
 
                 if (isEncrypted)
@@ -278,6 +278,11 @@ namespace Renci.SshNet.Tests.Classes
             else if (IsPkcs8(file))
             {
                 names.Add("private");
+
+                if (key is EcdsaKey)
+                {
+                    names.Add("private scalar");
+                }
             }
             else if (file.StartsWith("---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----", StringComparison.Ordinal))
             {
@@ -301,7 +306,7 @@ namespace Renci.SshNet.Tests.Classes
                 if (isEncrypted)
                 {
                     names.AddRange(["kdf", "cipher key", "mac key", "private section"]);
-                    names.Add(file.StartsWith("PuTTY-User-Key-File-3", StringComparison.Ordinal) ? "cipher iv" : "mac key input");
+                    names.AddRange(file.StartsWith("PuTTY-User-Key-File-3", StringComparison.Ordinal) ? ["cipher iv"] : ["kdf hash", "mac key input"]);
                 }
             }
 
