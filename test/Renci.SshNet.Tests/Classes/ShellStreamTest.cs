@@ -11,6 +11,8 @@ using Moq;
 
 using Renci.SshNet.Channels;
 using Renci.SshNet.Common;
+using Renci.SshNet.Messages;
+using Renci.SshNet.Messages.Connection;
 using Renci.SshNet.Messages.Transport;
 using Renci.SshNet.Tests.Common;
 
@@ -250,6 +252,170 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestMethod]
+        public void Flush_WaitingForTheRemoteWindow_DisposeOnAnotherThread_LeavesTheBytesBeingSentToTheFlush()
+        {
+            // A real session channel whose remote window is exhausted, as with a server that stopped reading: it never adjusts
+            // the window nor answers the SSH_MSG_CHANNEL_CLOSE. The flush is kept inside SendData until Dispose returned on
+            // another thread: while SendData has not returned, the bytes it sends belong to it, and the flush clears them.
+            const uint LocalChannelNumber = 7;
+            const uint RemoteChannelNumber = 9;
+            var timeout = TimeSpan.FromSeconds(5);
+            var messages = new List<Message>();
+            var waits = 0;
+            using var waitingForWindow = new ManualResetEventSlim();
+            using var disposeReturned = new ManualResetEventSlim();
+            using var sessionSemaphore = new SemaphoreSlim(10);
+            ShellStream shellStream = null;
+            byte[] bytesBufferedWhenDisposeReturned = null;
+            var sessionMock = new Mock<ISession>(MockBehavior.Strict);
+            var connectionInfoMock = new Mock<IConnectionInfo>(MockBehavior.Strict);
+            _ = sessionMock.Setup(p => p.SessionLoggerFactory).Returns(NullLoggerFactory.Instance);
+            _ = sessionMock.Setup(p => p.ConnectionInfo).Returns(connectionInfoMock.Object);
+            _ = connectionInfoMock.Setup(p => p.Encoding).Returns(_encoding);
+            _ = connectionInfoMock.Setup(p => p.RetryAttempts).Returns(1);
+            _ = connectionInfoMock.Setup(p => p.ChannelCloseTimeout).Returns(TimeSpan.FromSeconds(1));
+            _ = sessionMock.Setup(p => p.SessionSemaphore).Returns(sessionSemaphore);
+            _ = sessionMock.Setup(p => p.IsConnected).Returns(true);
+            _ = sessionMock.Setup(p => p.CreateChannelSession()).Returns(() => new ChannelSession(sessionMock.Object, LocalChannelNumber, 0x7FFFFFFF, 0x8000));
+            _ = sessionMock.Setup(p => p.SendMessage(It.IsAny<Message>())).Callback<Message>(m => { lock (messages) { messages.Add(m); } });
+            _ = sessionMock.Setup(p => p.TrySendMessage(It.IsAny<Message>())).Callback<Message>(m => { lock (messages) { messages.Add(m); } }).Returns(true);
+            _ = sessionMock.Setup(p => p.TryWait(It.IsNotNull<WaitHandle>(), It.IsAny<TimeSpan>())).Returns(WaitResult.TimedOut);
+            _ = sessionMock.Setup(p => p.WaitOnHandle(It.IsNotNull<WaitHandle>()))
+                .Callback<WaitHandle>(handle =>
+                {
+                    switch (Interlocked.Increment(ref waits))
+                    {
+                        case 1:
+                            sessionMock.Raise(s => s.ChannelOpenConfirmationReceived += null, new MessageEventArgs<ChannelOpenConfirmationMessage>(new ChannelOpenConfirmationMessage(LocalChannelNumber, initialWindowSize: 0, maximumPacketSize: 0x8000, RemoteChannelNumber)));
+                            break;
+                        case 2:
+                            sessionMock.Raise(s => s.ChannelSuccessReceived += null, new MessageEventArgs<ChannelSuccessMessage>(new ChannelSuccessMessage(LocalChannelNumber)));
+                            break;
+                        default:
+                            // Waiting for a window adjust that never comes: Dispose wakes this wait when it closes the channel.
+                            waitingForWindow.Set();
+                            if (!handle.WaitOne(timeout))
+                            {
+                                throw new SshOperationTimeoutException("The wait for the window adjust was not interrupted by Dispose.");
+                            }
+
+                            if (disposeReturned.Wait(timeout))
+                            {
+                                bytesBufferedWhenDisposeReturned = WriteBuffer(shellStream).ActiveReadOnlySpan.ToArray();
+                            }
+
+                            return;
+                    }
+
+                    _ = handle.WaitOne(timeout);
+                });
+            shellStream = new ShellStream(sessionMock.Object, bufferSize: 64);
+            var secret = _encoding.GetBytes("s3cr3t-password");
+            shellStream.Write(secret, 0, secret.Length);
+            Exception flushException = null;
+            Exception disposeException = null;
+            var flush = new Thread(() =>
+            {
+                try
+                {
+                    shellStream.Flush();
+                }
+                catch (Exception ex)
+                {
+                    flushException = ex;
+                }
+            });
+            var dispose = new Thread(() =>
+            {
+                try
+                {
+                    shellStream.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    disposeException = ex;
+                }
+                finally
+                {
+                    disposeReturned.Set();
+                }
+            });
+
+            flush.Start();
+            Assert.IsTrue(waitingForWindow.Wait(timeout), "The flush did not wait for the remote window.");
+            dispose.Start();
+            var isDisposeReturned = dispose.Join(timeout);
+            var isFlushReturned = flush.Join(timeout);
+
+            Assert.IsTrue(isDisposeReturned, "Dispose waited for the flush that is waiting for the remote window.");
+            Assert.IsTrue(isFlushReturned, "The flush did not return after Dispose closed the channel.");
+            Assert.IsNull(disposeException, disposeException?.ToString());
+            Assert.IsInstanceOfType<InvalidOperationException>(flushException, flushException?.ToString());
+            Assert.AreEqual(typeof(InvalidOperationException), flushException.GetType(), flushException.ToString());
+            Assert.AreEqual("The channel is closed.", flushException.Message);
+            CollectionAssert.AreEqual(secret, bytesBufferedWhenDisposeReturned, "Dispose cleared or discarded the bytes that a flush on another thread was still sending.");
+            Assert.AreEqual(0, WriteBuffer(shellStream).ActiveLength);
+            Assert.IsTrue(IsWriteBufferClear(shellStream), "The bytes that could not be sent are still in the write buffer.");
+            Message[] sent;
+            lock (messages)
+            {
+                sent = messages.ToArray();
+            }
+
+            var close = Array.FindIndex(sent, m => m is ChannelCloseMessage);
+            Assert.IsGreaterThanOrEqualTo(0, close, "SSH_MSG_CHANNEL_CLOSE was not sent.");
+            Assert.AreEqual(-1, Array.FindIndex(sent, close + 1, m => m is ChannelDataMessage or ChannelCloseMessage), "A message followed SSH_MSG_CHANNEL_CLOSE.");
+            Assert.AreEqual(-1, Array.FindIndex(sent, m => m is ChannelDataMessage), "Data was sent although the remote window was never adjusted.");
+            _ = Assert.ThrowsExactly<ObjectDisposedException>(shellStream.Flush);
+            _ = Assert.ThrowsExactly<ObjectDisposedException>(() => shellStream.Write(secret, 0, secret.Length));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Write_DisposedWhileFlushingAFullBuffer_DoesNotCopyTheRestIntoTheBuffer(bool isAsync)
+        {
+            // The stream is disposed on another thread while the full buffer is being sent, and that send completes: nothing
+            // that Write copies afterwards can stay in the buffer, since Dispose already ran.
+            var shellStream = CreateShellStream();
+            var secret = _encoding.GetBytes(new string('x', _bufferSize + 10));
+            var isDisposeReturned = false;
+            Exception disposeException = null;
+            _channelSessionMock.Setup(p => p.Dispose());
+            _channelSessionMock.Setup(p => p.SendData(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>()))
+                .Callback(() =>
+                {
+                    var dispose = new Thread(() =>
+                    {
+                        try
+                        {
+                            shellStream.Dispose();
+                        }
+                        catch (Exception ex)
+                        {
+                            disposeException = ex;
+                        }
+                    });
+                    dispose.Start();
+                    isDisposeReturned = dispose.Join(TimeSpan.FromSeconds(5));
+                });
+
+            if (isAsync)
+            {
+                _ = Assert.ThrowsExactly<ObjectDisposedException>(() => shellStream.WriteAsync(secret, 0, secret.Length).GetAwaiter().GetResult());
+            }
+            else
+            {
+                _ = Assert.ThrowsExactly<ObjectDisposedException>(() => shellStream.Write(secret, 0, secret.Length));
+            }
+
+            Assert.IsTrue(isDisposeReturned, "Dispose waited for the send of the full buffer.");
+            Assert.IsNull(disposeException, disposeException?.ToString());
+            Assert.IsTrue(IsWriteBufferClear(shellStream), "Bytes written after Dispose are in the write buffer.");
+            _channelSessionMock.Verify(p => p.SendData(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>()), Times.Once);
+        }
+
+        [TestMethod]
         public void Read_ClearsTheReadBytesFromTheReadBuffer()
         {
             var shellStream = CreateShellStream();
@@ -446,10 +612,14 @@ namespace Renci.SshNet.Tests.Classes
             return Array.FindAll(ReadBuffer(shellStream).DangerousGetUnderlyingBuffer(), b => b != 0);
         }
 
+        private static System.Net.ArrayBuffer WriteBuffer(ShellStream shellStream)
+        {
+            return (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(shellStream);
+        }
+
         private static bool IsWriteBufferClear(ShellStream shellStream)
         {
-            var writeBuffer = (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_writeBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(shellStream);
-            return writeBuffer.DangerousGetUnderlyingBuffer().AsSpan().IndexOfAnyExcept((byte)0) < 0;
+            return WriteBuffer(shellStream).DangerousGetUnderlyingBuffer().AsSpan().IndexOfAnyExcept((byte)0) < 0;
         }
 
         private ShellStream CreateShellStream()
