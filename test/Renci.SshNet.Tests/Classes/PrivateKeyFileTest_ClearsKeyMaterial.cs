@@ -211,9 +211,10 @@ namespace Renci.SshNet.Tests.Classes
         {
             var witness = Renci.SshNet.Tests.Common.PinnedArrayAssert.CreateWitness();
             var created = new List<byte[]>();
+            var names = new HashSet<string>(StringComparer.Ordinal) { "file", "data", "passphrase", "kdf", "cipher key", "cipher iv" };
             SensitiveArrays.ClearingForTesting = (name, array) =>
             {
-                if (name is "file" or "data" or "passphrase" or "kdf" or "cipher key" or "cipher iv")
+                if (names.Contains(name))
                 {
                     created.Add(array);
                 }

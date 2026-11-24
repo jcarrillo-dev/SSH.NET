@@ -82,7 +82,7 @@ namespace Renci.SshNet.Tests.Classes.Common
         // The arrays that the pool keeps for reuse of the length it hands out for minimumLength.
         private static int RetainedCount(int minimumLength)
         {
-            var retained = (int[])typeof(PinnedArrayPool).GetField("Retained", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+            var retained = (int[])typeof(PinnedArrayPool).GetField("Retained", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
             var length = PinnedArrayPool.MinimumLength;
             var index = 0;
 

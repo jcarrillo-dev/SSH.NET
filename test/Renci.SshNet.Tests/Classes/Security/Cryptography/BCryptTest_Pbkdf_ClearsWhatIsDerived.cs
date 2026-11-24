@@ -42,10 +42,12 @@ namespace Renci.SshNet.Tests.Classes.Security.Cryptography
             var output = new byte[48];
             byte[] hashOfThePassphrase;
 
+#pragma warning disable CA1850 // Prefer static HashData method; there is none on .NET Framework.
             using (var sha512 = SHA512.Create())
             {
                 hashOfThePassphrase = sha512.ComputeHash(password);
             }
+#pragma warning restore CA1850 // Prefer static HashData method
 
             new BCrypt().Pbkdf(password, salt, rounds: 4, output);
 
@@ -66,7 +68,7 @@ namespace Renci.SshNet.Tests.Classes.Security.Cryptography
 
             foreach (var field in new[] { "_P", "_S" })
             {
-                var state = (uint[])typeof(BCrypt).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(bcrypt)!;
+                var state = (uint[])typeof(BCrypt).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(bcrypt);
 
                 Assert.IsNotNull(state, $"There is no {field}.");
                 Assert.AreEqual(-1, state.AsSpan().IndexOfAnyExcept(0u), $"The state {field} of the cipher was not cleared.");

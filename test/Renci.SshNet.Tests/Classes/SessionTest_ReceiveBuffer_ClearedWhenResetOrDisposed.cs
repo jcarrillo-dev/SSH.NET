@@ -19,7 +19,7 @@ namespace Renci.SshNet.Tests.Classes
     [TestClass]
     public class SessionTest_ReceiveBuffer_ClearedWhenResetOrDisposed
     {
-        private static readonly FieldInfo ReceiveBuffer = typeof(Session).GetField("_receiveBuffer", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        private static readonly FieldInfo ReceiveBuffer = typeof(Session).GetField("_receiveBuffer", BindingFlags.NonPublic | BindingFlags.Instance);
 
         private static readonly byte[] PartialPacket = Encoding.ASCII.GetBytes("the start of a packet that never arrived whole");
 
@@ -29,9 +29,9 @@ namespace Renci.SshNet.Tests.Classes
             using var session = CreateSession();
             var array = LeavePartialPacket(session);
 
-            _ = typeof(Session).GetMethod("Reset", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(session, null);
+            _ = typeof(Session).GetMethod("Reset", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
 
-            Assert.AreEqual(0, ((System.Net.ArrayBuffer)ReceiveBuffer.GetValue(session)!).ActiveLength);
+            Assert.AreEqual(0, ((System.Net.ArrayBuffer)ReceiveBuffer.GetValue(session)).ActiveLength);
             Assert.AreEqual(-1, array.AsSpan().IndexOfAnyExcept((byte)0), "Reset left the bytes of the partial packet in the receive buffer.");
         }
 
@@ -56,13 +56,13 @@ namespace Renci.SshNet.Tests.Classes
         // The receive buffer as the message listener leaves it when the connection ends in the middle of a packet.
         private static byte[] LeavePartialPacket(Session session)
         {
-            var buffer = (System.Net.ArrayBuffer)ReceiveBuffer.GetValue(session)!;
+            var buffer = (System.Net.ArrayBuffer)ReceiveBuffer.GetValue(session);
             buffer.EnsureAvailableSpace(PartialPacket.Length);
             PartialPacket.CopyTo(buffer.AvailableSpan);
             buffer.Commit(PartialPacket.Length);
             ReceiveBuffer.SetValue(session, buffer);
 
-            Assert.AreEqual(PartialPacket.Length, ((System.Net.ArrayBuffer)ReceiveBuffer.GetValue(session)!).ActiveLength);
+            Assert.AreEqual(PartialPacket.Length, ((System.Net.ArrayBuffer)ReceiveBuffer.GetValue(session)).ActiveLength);
 
             return buffer.DangerousGetUnderlyingBuffer();
         }
