@@ -53,6 +53,7 @@ namespace Renci.SshNet.Tests.Classes
         [DataRow(5000L, 23500L)]
         [DataRow(5000L, 250000L)]
         [DataRow(0L, 300000L)]
+        [DataRow(500L, 299500L)]
         public void ReadFile_RequestsOnlyTheRange_AllOfThemFromTheStart(long offset, long length)
         {
             var file = FileOfLength(300000);
@@ -552,7 +553,7 @@ namespace Renci.SshNet.Tests.Classes
                         break;
                     case SftpMessageTypes.FStat:
                         Fstats++;
-                        Answer(new SftpStatusResponse(3) { ResponseId = id, StatusCode = StatusCode.OperationUnsupported });
+                        AnswerSize(id, (ulong)file.Length);
                         break;
                     default:
                         Answer(new SftpStatusResponse(3) { ResponseId = id, StatusCode = StatusCode.OperationUnsupported });
@@ -611,6 +612,18 @@ namespace Renci.SshNet.Tests.Classes
                 }
 
                 Answer(new SftpDataResponse(3) { ResponseId = id, Data = new ArraySegment<byte>(file, (int)offset, length) });
+            }
+
+            // SSH_FXP_ATTRS with the size only (SftpAttrsResponse cannot be written).
+            private void AnswerSize(uint id, ulong size)
+            {
+                var packet = new byte[4 + 1 + 4 + 4 + 8];
+                BinaryPrimitives.WriteUInt32BigEndian(packet, (uint)(packet.Length - 4));
+                packet[4] = (byte)SftpMessageTypes.Attrs;
+                BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(5), id);
+                BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(9), 0x00000001); // SSH_FILEXFER_ATTR_SIZE
+                BinaryPrimitives.WriteUInt64BigEndian(packet.AsSpan(13), size);
+                ChannelDataReceived?.Invoke(this, new MessageEventArgs<ChannelDataMessage>(new ChannelDataMessage(ChannelNumber, packet)));
             }
 
             private static ReadOnlySpan<byte> ReadString(ref ReadOnlySpan<byte> body)
