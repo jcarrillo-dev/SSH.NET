@@ -64,6 +64,22 @@ namespace Renci.SshNet.Common
             }
         }
 
+        /// <summary>
+        /// Writes the bytes to <paramref name="destination"/> straight from the array of this buffer.
+        /// </summary>
+        /// <remarks>
+        /// A stream that does not override <c>Write(ReadOnlySpan&lt;byte&gt;)</c> copies the bytes into an array of
+        /// <see cref="ArrayPool{T}.Shared"/> and returns it without clearing it: the bytes read from a file would stay
+        /// there, in an array that the garbage collector moves.
+        /// </remarks>
+        /// <param name="destination">The stream to write to.</param>
+        public void WriteTo(System.IO.Stream destination)
+        {
+            AssertValid();
+
+            destination.Write(_buffer.DangerousGetUnderlyingBuffer(), _buffer.ActiveStartOffset, _buffer.ActiveLength);
+        }
+
         public void Slice(int start)
         {
             AssertValid();

@@ -13,6 +13,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Microsoft.Extensions.Logging;
+
 using Renci.SshNet.Abstractions;
 using Renci.SshNet.Common;
 using Renci.SshNet.Sftp;
@@ -1146,6 +1148,49 @@ namespace Renci.SshNet
                 isAsync: false,
                 CancellationToken.None,
                 (ulong)offset).GetAwaiter().GetResult();
+        }
+
+        /// <summary>
+        /// Reads the range [<paramref name="offset"/>, <paramref name="offset"/> + <paramref name="length"/>) of a remote
+        /// file into <paramref name="output"/>. Like <see cref="DownloadFile(string, Stream, Action{ulong})"/>, it sends
+        /// the read requests the range needs without waiting for each response, but no request goes past the end of the
+        /// range: nothing is read ahead and discarded, and the handle is closed without waiting behind such reads.
+        /// </summary>
+        /// <param name="path">Remote file path.</param>
+        /// <param name="offset">Position in the remote file of the first byte read.</param>
+        /// <param name="length">The number of bytes to read.</param>
+        /// <param name="output">Stream the bytes are written to, from its current position.</param>
+        /// <param name="readCallback">The callback to invoke with the number of bytes read so far (from <paramref name="offset"/>).</param>
+        /// <returns>
+        /// The number of bytes read: <paramref name="length"/>, or fewer if the file ends before the end of the range.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="output"/> is <see langword="null"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="path"/> is <see langword="null"/> or contains only whitespace characters.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/> or <paramref name="length"/> is negative.</exception>
+        /// <exception cref="SshConnectionException">Client is not connected.</exception>
+        /// <exception cref="SftpPathNotFoundException"><paramref name="path"/> was not found on the remote host.</exception>
+        /// <exception cref="SftpPermissionDeniedException">Permission to read the file was denied by the remote host.</exception>
+        /// <exception cref="SshException">A SSH error where <see cref="Exception.Message" /> is the message from the remote host, or the remote host returned more data than was requested.</exception>
+        /// <exception cref="ObjectDisposedException">The method was called after the client was disposed.</exception>
+        /// <remarks>
+        /// Method calls made by this method to <paramref name="output" />, may under certain conditions result in exceptions thrown by the stream.
+        /// </remarks>
+        public long ReadFile(string path, long offset, long length, Stream output, Action<ulong>? readCallback = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(path);
+            ArgumentOutOfRangeException.ThrowIfNegative(offset);
+            ArgumentOutOfRangeException.ThrowIfNegative(length);
+            ArgumentNullException.ThrowIfNull(output);
+            CheckDisposed();
+
+            IProgress<DownloadFileProgressReport>? progress = null;
+
+            if (readCallback != null)
+            {
+                progress = new ThreadPoolProgress<DownloadFileProgressReport>(r => readCallback(r.TotalBytesDownloaded));
+            }
+
+            return InternalReadFile(path, offset, length, output, progress);
         }
 
         /// <inheritdoc/>
@@ -2676,6 +2721,109 @@ namespace Renci.SshNet
             }
         }
 #pragma warning restore CA1849 // Call async methods when in an async method
+
+        private long InternalReadFile(string path, long offset, long length, Stream output, IProgress<DownloadFileProgressReport>? progress)
+        {
+            var session = _sftpSession ?? throw new SshConnectionException("Client not connected.");
+
+            var fullPath = session.GetCanonicalPath(path);
+            var handle = session.RequestOpen(fullPath, Flags.Read);
+
+            // Without fstat: the end is known, and the requests past the end of the file are answered with EOF.
+            var chunkSize = (int)session.CalculateOptimalReadLength(_bufferSize);
+            var requests = (length / chunkSize) + (length % chunkSize == 0 ? 0 : 1);
+            var initialPendingReads = (int)Math.Max(1, Math.Min(SftpFileStream.MaxPendingReads, requests));
+
+            var reader = new SftpFileStream.SftpFileReader(
+                handle,
+                session,
+                chunkSize,
+                offset,
+                SftpFileStream.MaxPendingReads,
+                fileSize: null,
+                initialPendingReads,
+                end: (ulong)offset + (ulong)length);
+
+            long bytesRead;
+            var isRead = false;
+
+            try
+            {
+                bytesRead = CopyRange(reader, length, output, progress);
+                isRead = true;
+            }
+            finally
+            {
+                // Before the close: it cancels the requests still in flight and clears and returns the buffers of
+                // those answered afterwards.
+                reader.Dispose();
+
+                if (!isRead)
+                {
+                    CloseAfterFailedRead(session, handle);
+                }
+            }
+
+            // If the channel was closed after the last read, the handle went away with it.
+            if (session.IsOpen)
+            {
+                session.RequestClose(handle);
+            }
+
+            return bytesRead;
+        }
+
+        private static long CopyRange(SftpFileStream.SftpFileReader reader, long length, Stream output, IProgress<DownloadFileProgressReport>? progress)
+        {
+            long bytesRead = 0;
+
+            while (true)
+            {
+                // Disposing the data clears it and returns its array to the pool.
+                using var data = reader.ReadAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+                if (data.IsEmpty)
+                {
+                    return bytesRead;
+                }
+
+                // No request goes past the end of the range, so a server that answers this is not following the
+                // protocol: nothing past the range is written.
+                if (data.Length > length - bytesRead)
+                {
+                    throw new SshException("The server returned more data than was requested.");
+                }
+
+                data.WriteTo(output);
+
+                bytesRead += data.Length;
+
+                progress?.Report(new DownloadFileProgressReport()
+                {
+                    TotalBytesDownloaded = (ulong)bytesRead
+                });
+            }
+        }
+
+        // The read failed: its exception is the one thrown. The handle is still closed if the channel is open, so that
+        // it does not stay open on the server; if the close fails too, it is for the same cause (the channel or the
+        // session went away meanwhile).
+        private static void CloseAfterFailedRead(ISftpSession session, byte[] handle)
+        {
+            if (!session.IsOpen)
+            {
+                return;
+            }
+
+            try
+            {
+                session.RequestClose(handle);
+            }
+            catch (Exception ex) when (ex is SshException or ObjectDisposedException)
+            {
+                session.SessionLoggerFactory.CreateLogger<SftpClient>().LogInformation(ex, "Closing the handle after a failed read failed too.");
+            }
+        }
 
         /// <summary>
         /// Called when client is connected to the server.

@@ -12,12 +12,13 @@ namespace Renci.SshNet.Sftp
 {
     public sealed partial class SftpFileStream
     {
-        private sealed class SftpFileReader : IDisposable
+        internal sealed class SftpFileReader : IDisposable
         {
             private readonly byte[] _handle;
             private readonly ISftpSession _sftpSession;
             private readonly int _maxPendingReads;
             private readonly ulong? _fileSize;
+            private readonly ulong _end;
             private readonly Dictionary<ulong, Request> _requests = [];
             private readonly CancellationTokenSource _cts;
 
@@ -39,11 +40,18 @@ namespace Renci.SshNet.Sftp
             /// <param name="maxPendingReads">The maximum number of pending reads.</param>
             /// <param name="fileSize">The size of the file, if known; otherwise, <see langword="null"/>.</param>
             /// <param name="initialMaxRequests">The initial number of pending reads.</param>
-            public SftpFileReader(byte[] handle, ISftpSession sftpSession, int chunkSize, long position, int maxPendingReads, ulong? fileSize = null, int initialMaxRequests = 1)
+            /// <param name="end">
+            /// The offset where reading stops, if the caller reads up to a known point; otherwise, <see langword="null"/>.
+            /// Unlike <paramref name="fileSize"/>, which only reduces the requests near the expected end of the file (the
+            /// file may grow while it is read), no request goes past <paramref name="end"/> and the reader reports the end
+            /// of the file when it gets there.
+            /// </param>
+            public SftpFileReader(byte[] handle, ISftpSession sftpSession, int chunkSize, long position, int maxPendingReads, ulong? fileSize = null, int initialMaxRequests = 1, ulong? end = null)
             {
                 Debug.Assert(chunkSize > 0);
                 Debug.Assert(position >= 0);
                 Debug.Assert(initialMaxRequests >= 1);
+                Debug.Assert(end is null || end >= (ulong)position);
 
                 _handle = handle;
                 _sftpSession = sftpSession;
@@ -51,6 +59,7 @@ namespace Renci.SshNet.Sftp
                 _offset = _readAheadOffset = (ulong)position;
                 _maxPendingReads = maxPendingReads;
                 _fileSize = fileSize;
+                _end = end ?? ulong.MaxValue;
                 _currentMaxRequests = initialMaxRequests;
 
                 _cts = new CancellationTokenSource();
@@ -62,13 +71,24 @@ namespace Renci.SshNet.Sftp
 
                 try
                 {
+                    if (_offset >= _end)
+                    {
+                        // Everything up to the end has been read: there is no request for it, since none goes past
+                        // the end.
+                        _currentMaxRequests = 0;
+                        return new ReadOnlyMemoryOwner(new System.Net.ArrayBuffer(0, usePool: true));
+                    }
+
                     // Fill up the requests buffer with as many requests as we currently allow.
                     // On the first call to Read, that number is 1. On the second it is 2 etc.
-                    while (_requests.Count < _currentMaxRequests)
+                    // With a known end, the last request is cut at the end and none goes past it.
+                    while (_requests.Count < _currentMaxRequests && _readAheadOffset < _end)
                     {
-                        AddRequest(_readAheadOffset, _chunkSize);
+                        var count = (uint)Math.Min(_chunkSize, _end - _readAheadOffset);
 
-                        _readAheadOffset += _chunkSize;
+                        AddRequest(_readAheadOffset, count);
+
+                        _readAheadOffset += count;
                     }
 
                     var request = _requests[_offset];

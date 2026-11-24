@@ -18,7 +18,7 @@ namespace Renci.SshNet.Sftp
     /// </summary>
     public sealed partial class SftpFileStream : Stream
     {
-        private const int MaxPendingReads = 100;
+        internal const int MaxPendingReads = 100;
 
         private readonly ISftpSession _session;
         private readonly FileAccess _access;
