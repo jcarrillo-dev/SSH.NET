@@ -257,7 +257,7 @@ namespace Renci.SshNet.Tests.Classes
             {
                 lock (reports)
                 {
-                    reports.Add((r, output.Content.Length, Environment.CurrentManagedThreadId));
+                    reports.Add((r, output.Written, Environment.CurrentManagedThreadId));
                 }
             });
 
@@ -377,7 +377,12 @@ namespace Renci.SshNet.Tests.Classes
         /// </summary>
         private sealed class CapturingStream : Stream
         {
+            private long _written;
+
             public MemoryStream Content { get; } = new();
+
+            /// <summary>Gets the bytes written so far; it can be read after the stream is disposed.</summary>
+            public long Written => Interlocked.Read(ref _written);
 
             public List<byte[]> Arrays { get; } = [];
 
@@ -402,6 +407,7 @@ namespace Renci.SshNet.Tests.Classes
                 BeforeWrite?.Invoke(Arrays.Count);
                 Arrays.Add(buffer);
                 Content.Write(buffer, offset, count);
+                _ = Interlocked.Add(ref _written, count);
             }
 
             public override void Flush()
