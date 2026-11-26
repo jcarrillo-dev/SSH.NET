@@ -8,7 +8,9 @@ using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Renci.SshNet.Common;
+#if NET
 using Renci.SshNet.Security;
+#endif
 using Renci.SshNet.Tests.Common;
 
 namespace Renci.SshNet.Tests.Classes
@@ -44,7 +46,7 @@ namespace Renci.SshNet.Tests.Classes
             {
                 var exception = Assert.ThrowsExactly<SshException>(() => new PrivateKeyFile(stream));
 
-                StringAssert.StartsWith(exception.Message, "Padding of openssh key format contained wrong byte");
+                StringAssert.StartsWith(exception.Message, "Padding of openssh key format contained wrong byte", StringComparison.Ordinal);
             }
 
             AssertThePrivatePartWasCleared();
