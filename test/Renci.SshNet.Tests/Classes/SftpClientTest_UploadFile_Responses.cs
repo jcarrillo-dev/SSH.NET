@@ -85,7 +85,7 @@ namespace Renci.SshNet.Tests.Classes
                 Answer(1, StatusCode.Ok);
             });
 
-            _ = Assert.ThrowsExactly<SshException>(() => _client.UploadFile(new MemoryStream(new byte[8]), "file"));
+            _ = Assert.ThrowsExactly<SftpException>(() => _client.UploadFile(new MemoryStream(new byte[8]), "file"));
 
             Assert.AreEqual(1, _closes, "The file was left open on the server.");
         }
@@ -107,7 +107,7 @@ namespace Renci.SshNet.Tests.Classes
                 });
             WhileTheUploadWaits(() => Answer(1, StatusCode.Failure));
 
-            _ = Assert.ThrowsExactly<SshException>(() => _client.UploadFile(new MemoryStream(new byte[8]), "file"));
+            _ = Assert.ThrowsExactly<SftpException>(() => _client.UploadFile(new MemoryStream(new byte[8]), "file"));
         }
 
         [TestMethod]
