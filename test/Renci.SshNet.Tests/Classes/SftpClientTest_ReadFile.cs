@@ -453,7 +453,7 @@ namespace Renci.SshNet.Tests.Classes
             public List<string> Opens { get; } = [];
 
             // What the wait for the close of a channel throws, when a test sets it.
-            public Exception CloseFailure { get; set; }
+            public Exception ChannelCloseFailure { get; set; }
 
             public int Closes { get; private set; }
 
@@ -750,7 +750,7 @@ namespace Renci.SshNet.Tests.Classes
                 return WaitResult.Success;
             }
 
-            public WaitResult TryWait(WaitHandle waitHandle, TimeSpan timeout) => CloseFailure is { } closeFailure ? throw closeFailure : WaitResult.Success;
+            public WaitResult TryWait(WaitHandle waitHandle, TimeSpan timeout) => ChannelCloseFailure is { } channelCloseFailure ? throw channelCloseFailure : WaitResult.Success;
 
             public void UnRegisterMessage(string messageName) => throw new NotImplementedException();
 

@@ -59,7 +59,7 @@ namespace Renci.SshNet.Tests.Classes
             Assert.AreNotEqual(-1, buffer.AsSpan().IndexOf((byte)0x41), "The part of the packet is not in the buffer of the session: this test would prove nothing.");
 
             // Closing the channel of the session fails, as when the connection is lost meanwhile.
-            _server.CloseFailure = new SshConnectionException("The connection was lost.");
+            _server.ChannelCloseFailure = new SshConnectionException("The connection was lost.");
 
             _ = Assert.ThrowsExactly<SshConnectionException>(session.Dispose);
 
