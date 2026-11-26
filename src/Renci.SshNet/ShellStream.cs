@@ -35,6 +35,12 @@ namespace Renci.SshNet
         // never held while sending: Dispose must not wait for a send that the server does not accept.
         private readonly Lock _writeLock = new Lock();
 
+        // Serializes the flushes: SendData reads the active bytes of _writeBuffer until it returns, and another Flush must
+        // neither send them again nor clear them under it. Write does not take it (what it copies meanwhile is kept for the
+        // next flush), nor Dispose (it must not wait for a send that the server does not accept). It is taken before
+        // _writeLock, never while holding it.
+        private readonly Lock _flushLock = new Lock();
+
         private System.Net.ArrayBuffer _readBuffer;
         private System.Net.ArrayBuffer _writeBuffer;
 
@@ -250,37 +256,54 @@ namespace Renci.SshNet
         /// <inheritdoc/>
         public override void Flush()
         {
-            byte[] buffer;
-            int offset;
-            int count;
-
-            lock (_writeLock)
+            lock (_flushLock)
             {
-                ObjectDisposedException.ThrowIf(_disposed, this);
+                byte[] buffer;
+                int offset;
+                int count;
 
-                count = _writeBuffer.ActiveLength;
-                if (count == 0)
-                {
-                    return;
-                }
-
-                buffer = _writeBuffer.DangerousGetUnderlyingBuffer();
-                offset = _writeBuffer.ActiveStartOffset;
-                _isFlushing = true;
-            }
-
-            try
-            {
-                _channel.SendData(buffer, offset, count);
-            }
-            finally
-            {
-                // What was written may be a password typed into the shell: do not keep it in the reused buffer. Also when
-                // sending fails (a later Flush would send it again) or the stream was disposed meanwhile (it will not be sent).
                 lock (_writeLock)
                 {
-                    _isFlushing = false;
-                    ClearWriteBuffer();
+                    if (_disposed)
+                    {
+                        // Nothing will be sent anymore: what was written is not kept for a send (no other flush is sending).
+                        ClearWriteBuffer();
+                        throw new ObjectDisposedException(GetType().FullName);
+                    }
+
+                    count = _writeBuffer.ActiveLength;
+                    if (count == 0)
+                    {
+                        return;
+                    }
+
+                    buffer = _writeBuffer.DangerousGetUnderlyingBuffer();
+                    offset = _writeBuffer.ActiveStartOffset;
+                    _isFlushing = true;
+                }
+
+                try
+                {
+                    _channel.SendData(buffer, offset, count);
+                }
+                finally
+                {
+                    // What was written may be a password typed into the shell: do not keep it in the reused buffer. Also
+                    // when sending fails (a later Flush would send it again). What another writer added while it was being
+                    // sent stays for the next flush, unless the stream was disposed meanwhile: then nothing is sent anymore.
+                    lock (_writeLock)
+                    {
+                        _isFlushing = false;
+
+                        if (_disposed)
+                        {
+                            ClearWriteBuffer();
+                        }
+                        else
+                        {
+                            _writeBuffer.DiscardAndClear(count);
+                        }
+                    }
                 }
             }
         }
