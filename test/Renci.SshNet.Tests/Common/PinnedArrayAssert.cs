@@ -28,16 +28,72 @@ namespace Renci.SshNet.Tests.Common
             return new byte[2048];
         }
 
-        public static void IsPinned(byte[] array, byte[] witness, string message)
+        public static void IsPinned(Array array, byte[] witness, string message)
         {
-            Assert.IsTrue(array.Length is > 0 and < LargeObjectSize, "An empty array or one of the large object heap cannot be told from a pinned one.");
+            AssertCanBeToldApart(array, witness);
+
+            Assert.AreEqual(PinnedGeneration, GC.GetGeneration(array), message);
+        }
+
+        /// <summary>
+        /// Asserts that an array is an ordinary one, which the garbage collector may move: for the arrays that are known
+        /// to be created by other code, so that the list of those stays exact.
+        /// </summary>
+        public static void IsNotPinned(Array array, byte[] witness, string message)
+        {
+            AssertCanBeToldApart(array, witness);
+
+            Assert.AreNotEqual(PinnedGeneration, GC.GetGeneration(array), message);
+        }
+
+        /// <summary>
+        /// Tells whether an array is pinned, once it can be told from an ordinary one (see <see cref="IsPinned"/>).
+        /// </summary>
+        public static bool IsPinnedArray(Array array, byte[] witness)
+        {
+            AssertCanBeToldApart(array, witness);
+
+            return GC.GetGeneration(array) == PinnedGeneration;
+        }
+
+        /// <summary>
+        /// Keeps the garbage collector from collecting until the returned object is disposed, if it can, so that the
+        /// witness and the arrays created meanwhile stay young: some readers allocate enough (the memory of Argon2) to
+        /// age the witness otherwise. If a collection happens anyway, the witness tells it.
+        /// </summary>
+        public static IDisposable NoCollections()
+        {
+            return new NoCollectionsScope();
+        }
+
+        private static void AssertCanBeToldApart(Array array, byte[] witness)
+        {
+            Assert.IsTrue(array.Length > 0 && Buffer.ByteLength(array) < LargeObjectSize, "An empty array or one of the large object heap cannot be told from a pinned one.");
 
             if (GC.GetGeneration(witness) >= PinnedGeneration)
             {
                 Assert.Inconclusive("The witness created before the array has already reached the oldest generation: an ordinary array could not be told from a pinned one.");
             }
+        }
 
-            Assert.AreEqual(PinnedGeneration, GC.GetGeneration(array), message);
+        private sealed class NoCollectionsScope : IDisposable
+        {
+            private const long Bytes = 64 * 1024 * 1024;
+
+            private readonly bool _isHeld;
+
+            public NoCollectionsScope()
+            {
+                _isHeld = GC.TryStartNoGCRegion(Bytes);
+            }
+
+            public void Dispose()
+            {
+                if (_isHeld && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion)
+                {
+                    GC.EndNoGCRegion();
+                }
+            }
         }
     }
 }

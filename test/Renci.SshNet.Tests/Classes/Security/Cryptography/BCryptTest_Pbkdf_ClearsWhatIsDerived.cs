@@ -20,12 +20,12 @@ namespace Renci.SshNet.Tests.Classes.Security.Cryptography
     [TestClass]
     public class BCryptTest_Pbkdf_ClearsWhatIsDerived
     {
-        private readonly List<(string Name, byte[] Content)> _cleared = [];
+        private readonly List<(string Name, byte[] Array, byte[] Content)> _cleared = [];
 
         [TestInitialize]
         public void Watch()
         {
-            SensitiveArrays.ClearingForTesting = (name, array) => _cleared.Add((name, array.ToArray()));
+            SensitiveArrays.ClearingForTesting = (name, array) => _cleared.Add((name, array, array.ToArray()));
         }
 
         [TestCleanup]
@@ -57,6 +57,12 @@ namespace Renci.SshNet.Tests.Classes.Security.Cryptography
                 "The hash of the passphrase was not cleared.");
             Assert.IsGreaterThanOrEqualTo(2, _cleared.Count(c => c.Name == "bcrypt" && c.Content.Length == 32), "The output of the rounds was not cleared.");
             Assert.IsGreaterThanOrEqualTo(1, _cleared.Count(c => c.Name == "bcrypt" && c.Content.Length == 64 && !c.Content.AsSpan().SequenceEqual(hashOfThePassphrase)), "The hash of the output of the previous round was not cleared.");
+
+            // The tests are told of an array before it is cleared: the arrays themselves are checked afterwards.
+            foreach (var (_, array, _) in _cleared)
+            {
+                Assert.AreEqual(-1, array.AsSpan().IndexOfAnyExcept((byte)0), "An array that Pbkdf cleared is not zero.");
+            }
         }
 
         [TestMethod]

@@ -23,12 +23,12 @@ namespace Renci.SshNet.Tests.Classes
     {
         private const string Name = "Key.OPENSSH.ED25519.Encrypted.Aes.256.CTR.txt";
 
-        private readonly List<(string Name, byte[] Content)> _cleared = [];
+        private readonly List<(string Name, byte[] Array, byte[] Content)> _cleared = [];
 
         [TestInitialize]
         public void Watch()
         {
-            SensitiveArrays.ClearingForTesting = (name, array) => _cleared.Add((name, array.ToArray()));
+            SensitiveArrays.ClearingForTesting = (name, array) => _cleared.Add((name, array, array.ToArray()));
         }
 
         [TestCleanup]
@@ -106,6 +106,12 @@ namespace Renci.SshNet.Tests.Classes
             Assert.IsTrue(
                 _cleared.Exists(c => c.Name == "passphrase" && c.Content.AsSpan().SequenceEqual(passPhrase)),
                 "The copy of the passphrase was not cleared.");
+
+            // The tests are told of an array before it is cleared: the arrays themselves are checked afterwards.
+            foreach (var (name, array, _) in _cleared)
+            {
+                Assert.AreEqual(-1, array.AsSpan().IndexOfAnyExcept((byte)0), $"The array with '{name}' is not zero.");
+            }
         }
     }
 }

@@ -22,8 +22,8 @@ namespace Renci.SshNet.Tests.Classes
         public void Open_ClearsEveryArrayThatTheFileWasReadInto()
         {
             var file = ReadAll("Key.OPENSSH.RSA.txt");
-            var cleared = new List<(string Name, byte[] Content)>();
-            SensitiveArrays.ClearingForTesting = (name, array) => cleared.Add((name, array.ToArray()));
+            var cleared = new List<(string Name, byte[] Array, byte[] Content)>();
+            SensitiveArrays.ClearingForTesting = (name, array) => cleared.Add((name, array, array.ToArray()));
 
             try
             {
@@ -41,6 +41,12 @@ namespace Renci.SshNet.Tests.Classes
             var arrays = cleared.Where(c => c.Name == "file").ToList();
             Assert.IsGreaterThanOrEqualTo(2, arrays.Count, "The file was expected to be read into an array that grew.");
             Assert.IsTrue(arrays.Exists(c => c.Content.AsSpan().StartsWith(file)), "The array with the whole file was not cleared.");
+
+            // The tests are told of an array before it is cleared: the arrays themselves are checked afterwards.
+            foreach (var (_, array, _) in arrays)
+            {
+                Assert.AreEqual(-1, array.AsSpan().IndexOfAnyExcept((byte)0), "An array that the file was read into is not zero.");
+            }
         }
 
         private static byte[] ReadAll(string name)
