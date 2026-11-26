@@ -3,6 +3,8 @@ using System;
 using System.Diagnostics;
 using System.Security.Cryptography;
 
+using Renci.SshNet.Common;
+
 namespace Renci.SshNet.Security.Cryptography.Ciphers
 {
     public partial class AesCipher
@@ -126,7 +128,7 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
                         // See https://github.com/dotnet/runtime/blob/e7d837da5b1aacd9325a8b8f2214cfaf4d3f0ff6/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/SymmetricPadding.cs#L20-L21
                         paddingLength = BlockSize - (length % BlockSize);
 
-                        tmp = new byte[length + paddingLength];
+                        tmp = PinnedArrayPool.Allocate(length + paddingLength);
 
                         input.AsSpan(offset, length).CopyTo(tmp);
                     }
@@ -136,9 +138,17 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
 
                 if (tmp is not null)
                 {
-                    bytesWritten = transform.TransformBlock(tmp, 0, tmp.Length, tmp, 0);
+                    try
+                    {
+                        bytesWritten = transform.TransformBlock(tmp, 0, tmp.Length, tmp, 0);
 
-                    tmp.AsSpan(0, length).CopyTo(output.AsSpan(outputOffset));
+                        tmp.AsSpan(0, length).CopyTo(output.AsSpan(outputOffset));
+                    }
+                    finally
+                    {
+                        // The padded copy holds the result too: the plaintext, when decrypting.
+                        tmp.AsSpan().Clear();
+                    }
                 }
                 else
                 {

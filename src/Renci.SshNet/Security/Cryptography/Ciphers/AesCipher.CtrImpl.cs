@@ -57,7 +57,11 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
                 // adjust output for non-blocksized lengths
                 if (buffer.Length > length)
                 {
-                    Array.Resize(ref buffer, length);
+                    // The array of whole blocks holds the result too (the plaintext, when decrypting): it is cleared once
+                    // the result is copied out of it.
+                    var exact = buffer.AsSpan(0, length).ToArray();
+                    buffer.AsSpan().Clear();
+                    buffer = exact;
                 }
 
                 return buffer;

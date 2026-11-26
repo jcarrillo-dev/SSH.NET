@@ -188,7 +188,10 @@ namespace Renci.SshNet.Security.Cryptography
 
             if (paddingLength > 0)
             {
+                // The array before the resize holds the plaintext too.
+                var padded = output;
                 Array.Resize(ref output, output.Length - paddingLength);
+                padded.AsSpan().Clear();
             }
 
             return output;
