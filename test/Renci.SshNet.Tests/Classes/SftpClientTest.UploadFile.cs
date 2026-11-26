@@ -56,6 +56,9 @@ namespace Renci.SshNet.Tests.Classes
             Assert.Throws<SftpPermissionDeniedException>(() => client.UploadFile(
                 new OneByteStream(new MemoryStream("Hello World"u8.ToArray())),
                 "path.txt"));
+
+            // The upload that failed closed its file: it does not stay open on the server.
+            Assert.AreEqual(1, session.Closes);
         }
 
 #pragma warning disable IDE0022 // Use block body for method
@@ -88,6 +91,8 @@ namespace Renci.SshNet.Tests.Classes
 
             private uint _numRequests;
             private int _numWriteRequests;
+
+            public int Closes { get; private set; }
 
             public void SendMessage(Message message)
             {
@@ -137,6 +142,21 @@ namespace Renci.SshNet.Tests.Classes
                                     {
                                         ResponseId = ++_numRequests,
                                         Handle = "file"u8.ToArray()
+                                    }.GetBytes())));
+                    }
+
+                    else if (dataMsg.Data[sizeof(uint)] == (byte)SftpMessageTypes.Close)
+                    {
+                        Closes++;
+
+                        ChannelDataReceived?.Invoke(
+                            this,
+                            new MessageEventArgs<ChannelDataMessage>(
+                                new ChannelDataMessage(0,
+                                    new SftpStatusResponse(3)
+                                    {
+                                        ResponseId = ++_numRequests,
+                                        StatusCode = StatusCode.Ok
                                     }.GetBytes())));
                     }
 
