@@ -63,6 +63,19 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestMethod]
+        public void Dispose_TheCloseOfTheChannelThrows_ClearsTheOutputThatWasNotRead()
+        {
+            var outputStream = _sshCommand.OutputStream;
+            _channelSessionMock.Raise(c => c.DataReceived += null, new ChannelDataEventArgs(5, (byte[])Secret.Clone()));
+            var outputArray = Buffer(outputStream);
+            _channelSessionMock.Setup(p => p.Dispose()).Throws(new SshConnectionException("The connection was lost."));
+
+            _ = Assert.ThrowsExactly<SshConnectionException>(_sshCommand.Dispose);
+
+            Assert.AreEqual(0, Array.FindAll(outputArray, b => b != 0).Length, "The unread output is still in the buffer after Dispose.");
+        }
+
+        [TestMethod]
         public void ChannelClosed_KeepsTheUnreadOutputUntilTheCommandIsDisposed()
         {
             var outputStream = _sshCommand.OutputStream;
