@@ -354,26 +354,32 @@ namespace Renci.SshNet.Sftp
 
         protected override void Dispose(bool disposing)
         {
-            base.Dispose(disposing);
-
-            if (disposing)
+            try
             {
-                var sftpVersionConfirmed = _sftpVersionConfirmed;
-                if (sftpVersionConfirmed != null)
+                // Closing the channel waits for the server, and may fail.
+                base.Dispose(disposing);
+            }
+            finally
+            {
+                if (disposing)
                 {
-                    _sftpVersionConfirmed = null;
-                    sftpVersionConfirmed.Dispose();
-                }
-
-                // What is left in the buffer is a packet that did not arrive whole, as when a transfer is cut: it may hold
-                // the data of a file.
-                lock (_bufferLock)
-                {
-                    _isBufferReleased = true;
-
-                    if (!_isReceiving)
+                    var sftpVersionConfirmed = _sftpVersionConfirmed;
+                    if (sftpVersionConfirmed != null)
                     {
-                        ClearBuffer();
+                        _sftpVersionConfirmed = null;
+                        sftpVersionConfirmed.Dispose();
+                    }
+
+                    // What is left in the buffer is a packet that did not arrive whole, as when a transfer is cut: it may
+                    // hold the data of a file. Also when closing the channel failed.
+                    lock (_bufferLock)
+                    {
+                        _isBufferReleased = true;
+
+                        if (!_isReceiving)
+                        {
+                            ClearBuffer();
+                        }
                     }
                 }
             }
