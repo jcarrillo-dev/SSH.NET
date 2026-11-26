@@ -1488,14 +1488,28 @@ namespace Renci.SshNet
             {
                 _serverCipher.SetSequenceNumber(InboundPacketSequence);
 
-                if (_serverMac == null || !_serverEtm)
+                if (_serverAead)
                 {
+                    // ChaCha20-Poly1305: the first block is the length of the packet alone, and it goes through the cipher
+                    // of the additional data (see above).
                     var plainFirstBlock = _serverCipher.Decrypt(
                         _receiveBuffer.DangerousGetUnderlyingBuffer(),
                         _receiveBuffer.ActiveStartOffset,
                         blockSize);
 
                     plainFirstBlock.CopyTo(_receiveBuffer.ActiveSpan);
+                }
+                else if (_serverMac == null || !_serverEtm)
+                {
+                    // In place: the first block holds the start of the message in the clear (with AES, up to two bytes of
+                    // the data of a channel), and an array of its own would keep it, uncleared, where the collector may
+                    // move it.
+                    _ = _serverCipher.Decrypt(
+                        input: _receiveBuffer.DangerousGetUnderlyingBuffer(),
+                        offset: _receiveBuffer.ActiveStartOffset,
+                        length: blockSize,
+                        output: _receiveBuffer.DangerousGetUnderlyingBuffer(),
+                        outputOffset: _receiveBuffer.ActiveStartOffset);
                 }
             }
 
