@@ -319,9 +319,24 @@ namespace Renci.SshNet
         ///     <item>
         ///         <description>The socket used to communicate with the server is no longer connected.</description>
         ///     </item>
+        ///     <item>
+        ///         <description>The listener thread raised an error, which ends it: an operation that the error woke up already
+        ///         sees the session as not connected, before the session raises <see cref="ErrorOccured"/> and closes the
+        ///         socket. The error is cleared when the session connects again.</description>
+        ///     </item>
         /// </list>
         /// </remarks>
         public bool IsConnected
+        {
+            get
+            {
+                return IsSocketOpen && Volatile.Read(ref _exception) is null;
+            }
+        }
+
+        // Whether the socket is still open for this session, also while the error of the listener thread is being raised:
+        // the disconnect message is still sent then.
+        private bool IsSocketOpen
         {
             get
             {
@@ -959,7 +974,7 @@ namespace Renci.SshNet
             //
             // note that this should also cause the listener loop to be interrupted as
             // the server should respond by closing the socket
-            if (IsConnected)
+            if (IsSocketOpen)
             {
                 // Another thread may be blocked sending a packet, with the write lock held, because the
                 // server stopped reading and the socket send buffer is full. Waiting for that lock without
