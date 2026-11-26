@@ -150,10 +150,11 @@ namespace Renci.SshNet
 
                     try
                     {
-                        // AES writes straight into a pinned array of the private section (whole blocks, as OpenSSH pads it);
-                        // the other ciphers create the array of the plaintext themselves (ChaCha20-Poly1305 prepares its state
-                        // in that call), and it is added to be cleared.
-                        if (cipher is AesCipher or AesGcmCipher && privateKeyLength % 16 == 0)
+                        // Every cipher writes straight into a pinned array of the private section, which OpenSSH pads to
+                        // whole blocks of the cipher (AES in counter mode would write past the end of a partial block). A
+                        // section that is not made of whole blocks is not one that OpenSSH writes: the cipher creates the
+                        // array of the plaintext then, and it is added to be cleared.
+                        if (privateKeyLength % BlockSizeOf(cipher) == 0)
                         {
                             privateKeyBytes = _sensitive.Allocate("private section", privateKeyLength);
                             _ = cipher.Decrypt(cipherData, 0, privateKeyLength, privateKeyBytes, 0);
@@ -258,6 +259,17 @@ namespace Renci.SshNet
                 }
 
                 return parsedKey;
+            }
+
+            // The size of the blocks that the private section is padded to (a stream cipher has none).
+            private static int BlockSizeOf(Cipher cipher)
+            {
+                return cipher switch
+                {
+                    TripleDesCipher => 8,
+                    ChaCha20Poly1305Cipher => 1,
+                    _ => 16,
+                };
             }
         }
     }

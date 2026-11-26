@@ -57,7 +57,11 @@ namespace Renci.SshNet
 
                     var key = GetCipherKey(_passPhrase, 192 / 8, _sensitive);
                     using var ssh2Сipher = new TripleDesCipher(key, new byte[8], CipherMode.CBC, pkcs7Padding: false);
-                    keyData = _sensitive.Add("private section", ssh2Сipher.Decrypt(dataReader.ReadBytes(blobSize)));
+
+                    // Straight into a pinned array.
+                    var encrypted = dataReader.ReadSegment(blobSize);
+                    keyData = _sensitive.Allocate("private section", blobSize);
+                    _ = ssh2Сipher.Decrypt(encrypted.Array!, encrypted.Offset, encrypted.Count, keyData, 0);
                 }
                 else
                 {
@@ -86,15 +90,15 @@ namespace Renci.SshNet
 
                 throw new NotSupportedException(string.Format("Key type '{0}' is not supported.", keyType));
 
-                // Reads next mpint where length is specified in bits. The BigInteger cannot be cleared; the copy it is read
-                // from is.
+                // Reads next mpint where length is specified in bits. The BigInteger cannot be cleared; the pinned copy it is
+                // read from is.
                 static BigInteger ReadBigIntWithBits(SshDataStream reader, SensitiveArrays sensitive)
                 {
                     var numBits = (int)reader.ReadUInt32();
 
                     var numBytes = (numBits + 7) / 8;
 
-                    return sensitive.Add("private", reader.ReadBytes(numBytes)).ToBigInteger2();
+                    return sensitive.Copy("private", reader.ReadSegment(numBytes)).ToBigInteger2();
                 }
             }
 

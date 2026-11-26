@@ -114,6 +114,10 @@ namespace Renci.SshNet.Security.Cryptography
 
             plaintext.AsSpan().CopyTo(output.AsSpan(outputOffset));
 
+            // The plaintext is in the output now: the array that the decryption created does not keep another copy of
+            // it (it may be the private section of a key, or the data of a packet).
+            plaintext.AsSpan().Clear();
+
             return plaintext.Length;
         }
     }

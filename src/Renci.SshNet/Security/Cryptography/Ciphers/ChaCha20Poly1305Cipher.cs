@@ -27,6 +27,11 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
         private readonly ChaCha7539Engine _cipher;
         private readonly Poly1305 _mac;
 
+        // The first block of the key stream of each message, which gives the one-time key of its MAC: one array for the
+        // instance, cleared once the MAC has the key (a pinned array for each packet would only be collected by a full
+        // collection).
+        private readonly byte[] _keyStream = PinnedArrayPool.Allocate(64);
+
         /// <summary>
         /// Gets the minimum block size.
         /// </summary>
@@ -108,11 +113,7 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
         public override int Encrypt(byte[] input, int offset, int length, byte[] output, int outputOffset)
         {
             _aadCipher?.Init(forEncryption: true, new ParametersWithIV(_aadKeyParameter, _iv));
-            _cipher.Init(forEncryption: true, new ParametersWithIV(_keyParameter, _iv));
-
-            var keyStream = new byte[64];
-            _cipher.ProcessBytes(keyStream, 0, keyStream.Length, keyStream, 0);
-            _mac.Init(new KeyParameter(keyStream, 0, 32));
+            InitCipherAndMac(forEncryption: true);
 
             _aadCipher?.ProcessBytes(input, offset, _aadLength, output, outputOffset);
             _cipher.ProcessBytes(input, offset + _aadLength, length - _aadLength, output, outputOffset + _aadLength);
@@ -140,15 +141,10 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
         {
             var output = new byte[length];
 
-            _cipher.Init(forEncryption: false, new ParametersWithIV(_keyParameter, _iv));
-
-            var keyStream = new byte[64];
-            _cipher.ProcessBytes(keyStream, 0, keyStream.Length, keyStream, 0);
-            _mac.Init(new KeyParameter(keyStream, 0, 32));
-
             if (_aadLength > 0)
             {
                 // If we are in 'AAD mode', then put these bytes through the AAD cipher.
+                InitCipherAndMac(forEncryption: false);
 
                 _mac.BlockUpdate(input, offset, length);
 
@@ -182,8 +178,18 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
         /// <param name="output">The buffer to which to write the decrypted bytes.</param>
         /// <param name="outputOffset">The zero-based offset in <paramref name="output"/> at which to write the decrypted bytes.</param>
         /// <returns>The number of plaintext bytes written to <paramref name="output"/>.</returns>
+        /// <remarks>
+        /// Without additional data (the private key of a key file), this is the whole decryption: the cipher and the MAC
+        /// are set up here, and the plaintext goes straight into <paramref name="output"/>. With it (a packet), the
+        /// packet length was decrypted first with <see cref="Decrypt(byte[], int, int)"/>, which set them up.
+        /// </remarks>
         public override int Decrypt(byte[] input, int offset, int length, byte[] output, int outputOffset)
         {
+            if (_aadLength == 0)
+            {
+                InitCipherAndMac(forEncryption: false);
+            }
+
             var tag = new byte[TagSize];
             _mac.BlockUpdate(input, offset, length);
             _ = _mac.DoFinal(tag, 0);
@@ -195,6 +201,23 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
             _cipher.ProcessBytes(input, offset, length, output, outputOffset);
 
             return length;
+        }
+
+        // The cipher from the nonce of the packet, and the MAC with the one-time key that the first block of the key
+        // stream gives: that key is derived from the key of the cipher, and it is cleared once the MAC has it.
+        private void InitCipherAndMac(bool forEncryption)
+        {
+            _cipher.Init(forEncryption, new ParametersWithIV(_keyParameter, _iv));
+
+            try
+            {
+                _cipher.ProcessBytes(_keyStream, 0, _keyStream.Length, _keyStream, 0);
+                _mac.Init(new KeyParameter(_keyStream, 0, 32));
+            }
+            finally
+            {
+                _keyStream.AsSpan().Clear();
+            }
         }
 
         internal override void SetSequenceNumber(uint sequenceNumber)

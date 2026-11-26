@@ -139,7 +139,13 @@ namespace Renci.SshNet
 
                 try
                 {
-                    return sensitive.Add("private section", cipher.Decrypt(cipherData));
+                    // Straight into a pinned array. The padding leaves the plaintext shorter than the ciphertext, and the
+                    // DER readers of the key need it to its exact length: what was written then goes to a second pinned
+                    // array, and both are cleared.
+                    var decrypted = sensitive.Allocate("private section", cipherData.Length);
+                    var length = cipher.Decrypt(cipherData, 0, cipherData.Length, decrypted, 0);
+
+                    return length == decrypted.Length ? decrypted : sensitive.Copy("private section", decrypted.AsSpan(0, length));
                 }
                 finally
                 {

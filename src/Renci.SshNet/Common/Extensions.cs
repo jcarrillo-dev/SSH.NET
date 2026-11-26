@@ -128,6 +128,15 @@ namespace Renci.SshNet.Common
         // See https://github.com/dotnet/runtime/blob/9b57a265c7efd3732b035bade005561a04767128/src/libraries/Common/src/System/Security/Cryptography/KeyBlobHelpers.cs#L51
         public static byte[] ExportKeyParameter(this BigInteger value, int length)
         {
+#if NET
+            // A private parameter of a key, written straight into a pinned array of the length (or longer, for the BCL
+            // to throw the error), which its owner clears: an ordinary array may be moved before it is cleared.
+            var byteCount = value.GetByteCount(isUnsigned: true);
+            var exported = PinnedArrayPool.Allocate(Math.Max(length, byteCount));
+            var isWritten = value.TryWriteBytes(exported.AsSpan(exported.Length - byteCount), out _, isUnsigned: true, isBigEndian: true);
+            System.Diagnostics.Debug.Assert(isWritten, "The parameter does not fit in its array.");
+            return exported;
+#else
             var target = value.ToByteArray(isUnsigned: true, isBigEndian: true);
 
             // The BCL crypto is expecting exactly-sized byte arrays (sized to "length").
@@ -144,6 +153,7 @@ namespace Renci.SshNet.Common
             }
 
             return target;
+#endif
         }
 
         /// <summary>

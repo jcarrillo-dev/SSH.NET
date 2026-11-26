@@ -252,7 +252,8 @@ namespace Renci.SshNet.Security
             }
         }
 
-        // The bytes of the scalar without its leading zeros, in an array (all zeros are kept as they are).
+        // The bytes of the scalar without its leading zeros, in a pinned array (all zeros are kept as they are): an
+        // ordinary array may be moved by the garbage collector before it is cleared.
         private static byte[] TrimLeadingZeros(ReadOnlySpan<byte> value)
         {
             var start = 0;
@@ -262,7 +263,10 @@ namespace Renci.SshNet.Security
                 start++;
             }
 
-            return (start == value.Length ? value : value.Slice(start)).ToArray();
+            var trimmed = start == value.Length ? value : value.Slice(start);
+            var array = PinnedArrayPool.Allocate(trimmed.Length);
+            trimmed.CopyTo(array);
+            return array;
         }
 
 #pragma warning disable CA1859 // Use concrete types when possible for improved performance

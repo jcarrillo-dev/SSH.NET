@@ -109,7 +109,12 @@ namespace Renci.SshNet
                                 var macKeyInput = _sensitive.Allocate("mac key input", MacKeyPrefix.Length + _passPhrase.Length);
                                 MacKeyPrefix.CopyTo(macKeyInput);
                                 _passPhrase.AsSpan().CopyTo(macKeyInput.AsSpan(MacKeyPrefix.Length));
+#if NET
+                                macKey = _sensitive.Allocate("mac key", SHA1.HashSizeInBytes);
+                                _ = SHA1.HashData(macKeyInput, macKey);
+#else
                                 macKey = _sensitive.Add("mac key", SHA1.HashData(macKeyInput));
+#endif
                                 hmac = new HMACSHA1(macKey);
 
                                 break;
@@ -117,9 +122,11 @@ namespace Renci.SshNet
                                 throw new SshException("PuTTY key file version " + _version + " is not supported");
                         }
 
+                        // Straight into a pinned array: the private blob of the file is whole AES blocks.
                         using (var cipher = new AesCipher(cipherKey, cipherIV, AesCipherMode.CBC, pkcs7Padding: false))
                         {
-                            privateKey = _sensitive.Add("private section", cipher.Decrypt(_data));
+                            privateKey = _sensitive.Allocate("private section", _data.Length);
+                            _ = cipher.Decrypt(_data, 0, _data.Length, privateKey, 0);
                         }
 
                         break;
@@ -254,18 +261,25 @@ namespace Renci.SshNet
             {
                 // SHA-1 of 0x00000000 and the pass phrase, then of 0x00000001 and the pass phrase.
                 var cipherKey = sensitive.Allocate("kdf", 40);
+                var input = sensitive.Allocate("kdf input", 4 + passPhrase.Length);
+                passPhrase.AsSpan().CopyTo(input.AsSpan(4));
 
                 for (var sequenceNumber = 0; sequenceNumber < 2; sequenceNumber++)
                 {
+                    input[3] = (byte)sequenceNumber;
+#if NET
+                    // Each hash straight into its part of the key: no other array is left with it.
+                    _ = SHA1.HashData(input, cipherKey.AsSpan(sequenceNumber * 20, 20));
+#else
+                    // TransformFinalBlock returns a copy of its input, and Hash a copy of the hash, that the object keeps.
                     using (var sha1 = SHA1.Create())
                     {
-                        var sequence = new byte[] { 0, 0, 0, (byte)sequenceNumber };
-                        _ = sha1.TransformBlock(sequence, 0, 4, outputBuffer: null, 0);
-                        _ = sha1.TransformFinalBlock(passPhrase, 0, passPhrase.Length);
+                        SensitiveArrays.Clear("kdf input", sha1.TransformFinalBlock(input, 0, input.Length));
                         Debug.Assert(sha1.Hash != null, "Hash is null");
                         var hash = sensitive.Add("kdf hash", sha1.Hash);
                         Buffer.BlockCopy(hash, 0, cipherKey, sequenceNumber * 20, 20);
                     }
+#endif
                 }
 
                 return cipherKey;

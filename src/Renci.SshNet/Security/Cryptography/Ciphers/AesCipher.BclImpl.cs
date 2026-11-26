@@ -3,8 +3,6 @@ using System;
 using System.Diagnostics;
 using System.Security.Cryptography;
 
-using Renci.SshNet.Common;
-
 namespace Renci.SshNet.Security.Cryptography.Ciphers
 {
     public partial class AesCipher
@@ -29,7 +27,9 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
                 {
                     ArgumentNullException.ThrowIfNull(iv);
 
-                    aes.IV = iv.Take(16);
+                    // The algorithm keeps a copy of its own: no other one is left here (the IV of a key file is derived from
+                    // its pass phrase).
+                    FrameworkAlgorithm.SetIV(aes, iv, 16);
                 }
 
                 aes.Mode = cipherMode;
@@ -59,9 +59,36 @@ namespace Renci.SshNet.Security.Cryptography.Ciphers
 
             public override int Decrypt(byte[] input, int offset, int length, byte[] output, int outputOffset)
             {
+                if (_aes.Padding != PaddingMode.None)
+                {
+                    return DecryptPadded(input, offset, length, output, outputOffset);
+                }
+
                 _ = Transform(_decryptor, input, offset, length, output, outputOffset, out var bytesWritten);
 
                 return bytesWritten;
+            }
+
+            // With padding (the keys of PKCS#1 files): the plaintext goes straight into the array of the caller, which
+            // may be pinned, without the array that TransformFinalBlock creates for it and leaves behind. A padded
+            // decryption starts from the IV each time, as TransformFinalBlock does.
+            private int DecryptPadded(byte[] input, int offset, int length, byte[] output, int outputOffset)
+            {
+#if NET
+                return FrameworkAlgorithm.DecryptPadded(_aes, input.AsSpan(offset, length), output.AsSpan(outputOffset));
+#else
+                var plaintext = _decryptor.TransformFinalBlock(input, offset, length);
+
+                try
+                {
+                    plaintext.AsSpan().CopyTo(output.AsSpan(outputOffset));
+                    return plaintext.Length;
+                }
+                finally
+                {
+                    plaintext.AsSpan().Clear();
+                }
+#endif
             }
 
             private byte[] Transform(ICryptoTransform transform, byte[] input, int offset, int length, byte[]? output, int outputOffset, out int bytesWritten)
