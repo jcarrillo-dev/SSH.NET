@@ -1,0 +1,136 @@
+#if NET
+using System;
+using System.IO;
+using System.Security.Cryptography;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Renci.SshNet.Common;
+using Renci.SshNet.Security;
+using Renci.SshNet.Tests.Common;
+
+namespace Renci.SshNet.Tests.Classes
+{
+    /// <summary>
+    /// Once a key file is read and disposed, the private part of an Ed25519 or ECDSA key is nowhere in the memory of the
+    /// process in the form that the readers hold it (as the file has it): an array that a reader or a cipher creates and
+    /// abandons without clearing it is found here, also one that never went through <see cref="SensitiveArrays"/>, which
+    /// the other tests cannot see.
+    /// </summary>
+    /// <remarks>
+    /// The collector is held off meanwhile, so that nothing is moved. RSA keys are left out: importing their parameters
+    /// into the algorithm of the framework leaves copies of the private exponent that are out of reach (measured: three
+    /// for each import, also after it is disposed); the decryption that the readers of RSA files share is checked with
+    /// <see cref="Security.Cryptography.CipherTest_DecryptLeavesNoCopyInMemory"/>. PKCS#8 files are left out too:
+    /// BouncyCastle decodes them into objects of its own.
+    /// </remarks>
+    [TestClass]
+    public class PrivateKeyFileTest_LeavesNoCopyInMemory : TestBase
+    {
+        // Enough of the private part to tell it apart from anything else (the scalar of a nistp256 key without its
+        // leading zeros may be shorter than 32 bytes).
+        private const int PatternLength = 24;
+
+        [TestMethod]
+        [DataRow("Key.OPENSSH.ED25519.txt", null)]
+        [DataRow("Key.OPENSSH.ED25519.Encrypted.Aes.256.CTR.txt", "12345")]
+        [DataRow("Key.OPENSSH.ED25519.Encrypted.Aes.128.CBC.txt", "12345")]
+        [DataRow("Key.OPENSSH.ED25519.Encrypted.Aes.128.GCM.txt", "12345")]
+        [DataRow("Key.OPENSSH.ED25519.Encrypted.3Des.CBC.txt", "12345")]
+        [DataRow("Key.OPENSSH.ED25519.Encrypted.ChaCha20.Poly1305.txt", "12345")]
+        [DataRow("Key.OPENSSH.ECDSA.Encrypted.txt", "12345")]
+        [DataRow("Key.OPENSSH.ECDSA521.Encrypted.Aes.192.CBC.txt", "12345")]
+        [DataRow("Key.ECDSA.txt", null)]
+        [DataRow("Key.ECDSA.Encrypted.txt", "12345")]
+        [DataRow("Key.ECDSA384.Encrypted.txt", "12345")]
+        [DataRow("Key.PuTTY2.Ed25519.Encrypted.12345.ppk", "12345")]
+        [DataRow("Key.PuTTY3.Ed25519.ppk", null)]
+        [DataRow("Key.PuTTY3.ECDSA.Encrypted.Argon2id.12345.ppk", "12345")]
+        public void OpenAndDispose_LeavesNoCopyOfThePrivatePart(string name, string passPhrase)
+        {
+            ProcessMemory.SkipUnlessLinux();
+
+            var file = ReadAll(name);
+            int copies;
+
+            using (PinnedArrayAssert.NoCollections())
+            {
+                byte[] masked;
+
+                using (var stream = new MemoryStream(file))
+                using (var keyFile = new PrivateKeyFile(stream, passPhrase))
+                {
+                    masked = MaskedPrivatePart(keyFile.Key);
+                }
+
+                copies = ProcessMemory.CountCopies(masked);
+
+                // In a PuTTY version 2 file, also the key that the pass phrase derives (the first hash of the key
+                // derivation): it decrypts the file, and only the pass phrase is needed to compute it.
+                if (name.StartsWith("Key.PuTTY2.", StringComparison.Ordinal) && passPhrase is not null)
+                {
+                    copies += ProcessMemory.CountCopies(MaskedPuTTY2DerivedKey(passPhrase));
+                }
+
+                Assert.AreEqual(
+                    System.Runtime.GCLatencyMode.NoGCRegion,
+                    System.Runtime.GCSettings.LatencyMode,
+                    "A collection happened while the key was read: what it moved could not be told apart.");
+            }
+
+            Assert.AreEqual(0, copies, "The private part of the key is still in the memory of the process.");
+        }
+
+        // The first bytes of the private part, written straight into a pinned array and masked there.
+        private static byte[] MaskedPrivatePart(Key key)
+        {
+            var masked = PinnedArrayPool.Allocate(PatternLength);
+
+            switch (key)
+            {
+                case ED25519Key ed25519:
+                    ed25519.PrivateKey.AsSpan(0, PatternLength).CopyTo(masked);
+                    break;
+                case EcdsaKey ecdsa:
+                    var scalar = ecdsa.PrivateKey.AsSpan();
+                    scalar.Slice(scalar.IndexOfAnyExcept((byte)0), PatternLength).CopyTo(masked);
+                    break;
+                default:
+                    throw new AssertFailedException($"Unexpected key {key.GetType()}.");
+            }
+
+            ProcessMemory.Mask(masked);
+            return masked;
+        }
+
+        // SHA-1 of 0x00000000 and the pass phrase, computed straight into a pinned array and masked there.
+        private static byte[] MaskedPuTTY2DerivedKey(string passPhrase)
+        {
+            var input = PinnedArrayPool.Allocate(4 + passPhrase.Length);
+            var masked = PinnedArrayPool.Allocate(SHA1.HashSizeInBytes);
+
+            for (var i = 0; i < passPhrase.Length; i++)
+            {
+                input[4 + i] = (byte)passPhrase[i];
+            }
+
+#pragma warning disable CA5350 // Do Not Use Weak Cryptographic Algorithms; it is the key derivation of the format.
+            _ = SHA1.HashData(input, masked);
+#pragma warning restore CA5350
+            input.AsSpan().Clear();
+            ProcessMemory.Mask(masked);
+            return masked;
+        }
+
+        private static byte[] ReadAll(string name)
+        {
+            using (var stream = GetData(name))
+            using (var memory = new MemoryStream())
+            {
+                stream.CopyTo(memory);
+                return memory.ToArray();
+            }
+        }
+    }
+}
+#endif
