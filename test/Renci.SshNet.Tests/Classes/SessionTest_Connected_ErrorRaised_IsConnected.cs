@@ -19,11 +19,21 @@ namespace Renci.SshNet.Tests.Classes
     {
         private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
 
+        private volatile bool _isDisconnectMessageReceived;
         private bool? _isConnectedWhenTheWaitFailed;
         private Exception _waitException;
 
         protected override void Act()
         {
+            ServerListener.BytesReceived += (bytesReceived, _) =>
+            {
+                // SSH_MSG_DISCONNECT = 1
+                if (bytesReceived.Length > 5 && bytesReceived[5] == 1)
+                {
+                    _isDisconnectMessageReceived = true;
+                }
+            };
+
             using var waitFailed = new ManualResetEventSlim();
             using var neverSignaled = new ManualResetEvent(initialState: false);
 
@@ -59,6 +69,14 @@ namespace Renci.SshNet.Tests.Classes
         public void TheWaitShouldHaveFailedWithTheErrorOfTheListener()
         {
             Assert.IsInstanceOfType<SshConnectionException>(_waitException);
+        }
+
+        // The error that IsConnected looks at does not keep Disconnect, which RaiseError calls after the handlers of
+        // ErrorOccured, from telling the server why the session ends: it looks at the socket alone.
+        [TestMethod]
+        public void TheDisconnectMessageShouldStillReachTheServer()
+        {
+            Assert.IsTrue(SpinWait.SpinUntil(() => _isDisconnectMessageReceived, Bound), "No disconnect message reached the server after the error.");
         }
 
         [TestMethod]
