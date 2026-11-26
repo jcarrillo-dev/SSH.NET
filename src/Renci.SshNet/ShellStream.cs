@@ -1087,14 +1087,11 @@ namespace Renci.SshNet
                 Monitor.PulseAll(_sync);
             }
 
-            // But we do own _channel. It is disposed outside of the lock: closing the channel waits for the server
-            // to close it, which is processed on the message listener thread, and that thread may first have to
-            // deliver data received before the event handler was removed (Channel_DataReceived takes the lock).
-            _channel.Dispose();
-
-            // Bytes written but not flushed are never sent now. A Flush still sending on another thread owns the bytes it
-            // sends until SendData returns (it fails when the channel closes, or when the blocked send is interrupted) and
-            // clears them itself: they are not cleared or discarded under it, and its send is not waited for.
+            // Bytes written but not flushed are never sent now: they are cleared before the channel is closed, which waits
+            // for the server (without a limit when ChannelCloseTimeout is infinite) and may fail. A Flush still sending on
+            // another thread owns the bytes it sends until SendData returns (it fails when the channel closes, or when the
+            // blocked send is interrupted) and clears them itself: they are not cleared or discarded under it, and its send
+            // is not waited for.
             lock (_writeLock)
             {
                 if (!_isFlushing)
@@ -1103,7 +1100,17 @@ namespace Renci.SshNet
                 }
             }
 
-            base.Dispose(disposing);
+            try
+            {
+                // But we do own _channel. It is disposed outside of the lock: closing the channel waits for the server
+                // to close it, which is processed on the message listener thread, and that thread may first have to
+                // deliver data received before the event handler was removed (Channel_DataReceived takes the lock).
+                _channel.Dispose();
+            }
+            finally
+            {
+                base.Dispose(disposing);
+            }
         }
 
         /// <summary>
@@ -1116,12 +1123,18 @@ namespace Renci.SshNet
         /// </remarks>
         public void DisposeAndClear()
         {
-            // First disposed: closing the channel may still deliver data, and nothing is delivered afterwards.
-            Dispose();
-
-            lock (_sync)
+            try
             {
-                _readBuffer.DiscardAndClear(_readBuffer.ActiveLength);
+                // First disposed: closing the channel may still deliver data, and nothing is delivered afterwards.
+                Dispose();
+            }
+            finally
+            {
+                // Also when closing the channel fails.
+                lock (_sync)
+                {
+                    _readBuffer.DiscardAndClear(_readBuffer.ActiveLength);
+                }
             }
         }
 

@@ -680,27 +680,33 @@ namespace Renci.SshNet
                 _session.Disconnected -= Session_Disconnected;
                 _session.ErrorOccured -= Session_ErrorOccurred;
 
-                // unsubscribe from channel events to ensure other objects that we're going to dispose
-                // are not accessed while disposing
-                UnsubscribeFromChannelEvents(dispose: true);
-
-                _inputStream?.Dispose();
-                _inputStream = null;
-
-                DiscardOutputStreams();
-
-                _tokenRegistration.Dispose();
-                _tokenRegistration = default;
-                _cts?.Dispose();
-                _cts = null;
-
-                if (_tcs is { Task.IsCompleted: false } tcs)
+                try
                 {
-                    // In case an operation is still running, try to complete it with an ObjectDisposedException.
-                    _ = tcs.TrySetException(new ObjectDisposedException(GetType().FullName));
+                    // unsubscribe from channel events to ensure other objects that we're going to dispose
+                    // are not accessed while disposing
+                    UnsubscribeFromChannelEvents(dispose: true);
                 }
+                finally
+                {
+                    // Also when closing the channel fails: the output that nobody read is cleared all the same.
+                    _inputStream?.Dispose();
+                    _inputStream = null;
 
-                _isDisposed = true;
+                    DiscardOutputStreams();
+
+                    _tokenRegistration.Dispose();
+                    _tokenRegistration = default;
+                    _cts?.Dispose();
+                    _cts = null;
+
+                    if (_tcs is { Task.IsCompleted: false } tcs)
+                    {
+                        // In case an operation is still running, try to complete it with an ObjectDisposedException.
+                        _ = tcs.TrySetException(new ObjectDisposedException(GetType().FullName));
+                    }
+
+                    _isDisposed = true;
+                }
             }
         }
     }
