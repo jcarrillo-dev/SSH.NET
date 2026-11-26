@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using Renci.SshNet.Common;
 using Renci.SshNet.Sftp;
 
 namespace Renci.SshNet.Tests.Classes
@@ -38,6 +39,29 @@ namespace Renci.SshNet.Tests.Classes
             Assert.AreNotEqual(-1, buffer.AsSpan().IndexOf((byte)0x41), "The part of the packet is not in the buffer of the session: this test would prove nothing.");
 
             _client.Dispose();
+
+            Assert.AreEqual(-1, buffer.AsSpan().IndexOfAnyExcept((byte)0), "The part of the packet with the data of the file is still in the buffer of the session.");
+        }
+
+        [TestMethod]
+        public void Dispose_TheCloseOfTheChannelThrows_ThePartOfAPacketThatTheSessionKeeps_IsCleared()
+        {
+            Connect(FileOfLength(10000));
+            var session = (SftpSession)_client.SftpSession;
+
+            var partial = new byte[4 + 1 + 4 + 4 + 100];
+            BinaryPrimitives.WriteUInt32BigEndian(partial, 5000);
+            partial[4] = (byte)SftpMessageTypes.Data;
+            partial.AsSpan(13).Fill(0x41);
+            _server.SendRaw(partial);
+
+            var buffer = ((System.Net.ArrayBuffer)typeof(SftpSession).GetField("_buffer", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(session)).DangerousGetUnderlyingBuffer();
+            Assert.AreNotEqual(-1, buffer.AsSpan().IndexOf((byte)0x41), "The part of the packet is not in the buffer of the session: this test would prove nothing.");
+
+            // Closing the channel of the session fails, as when the connection is lost meanwhile.
+            _server.CloseFailure = new SshConnectionException("The connection was lost.");
+
+            _ = Assert.ThrowsExactly<SshConnectionException>(session.Dispose);
 
             Assert.AreEqual(-1, buffer.AsSpan().IndexOfAnyExcept((byte)0), "The part of the packet with the data of the file is still in the buffer of the session.");
         }
