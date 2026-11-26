@@ -111,9 +111,11 @@ namespace Renci.SshNet.Sftp
                         throw new SshException("The server returned more data than was requested.");
                     }
 
-                    _ = _requests.Remove(_offset);
-
-                    _offset += (ulong)data.Length;
+                    // Until the read is complete the data stays with its request: if the wait below is cancelled, the read
+                    // can be done again and gets it again; if that wait or the request for the rest fails, Dispose clears
+                    // it with the requests in flight. Removed before, it was lost in both cases (and the next read did not
+                    // find its request).
+                    var end = _offset + (ulong)data.Length;
 
                     if (data.Length < request.Count)
                     {
@@ -125,15 +127,16 @@ namespace Renci.SshNet.Sftp
                         // This optimisation is mostly only beneficial to smaller files on
                         // higher latency connections.
 
-                        var nextRequestOffset = _offset - (ulong)data.Length + request.Count;
+                        var nextRequestOffset = _offset + request.Count;
 
-                        if (_offset == _fileSize &&
+                        if (end == _fileSize &&
                             _requests.TryGetValue(nextRequestOffset, out var nextRequest))
                         {
                             var nextRequestData = await nextRequest.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
 
                             if (nextRequestData.Length == 0)
                             {
+                                _ = _requests.Remove(_offset);
                                 _offset = nextRequestOffset;
                                 _currentMaxRequests = 0;
                                 return data;
@@ -141,7 +144,7 @@ namespace Renci.SshNet.Sftp
                         }
 
                         // Otherwise, add another request to fill in the gap.
-                        AddRequest(_offset, request.Count - (uint)data.Length);
+                        AddRequest(end, request.Count - (uint)data.Length);
 
                         if (data.Length < _chunkSize)
                         {
@@ -151,6 +154,10 @@ namespace Renci.SshNet.Sftp
                             _chunkSize = Math.Max(512, (uint)data.Length);
                         }
                     }
+
+                    _ = _requests.Remove(_offset);
+
+                    _offset = end;
 
                     if (_currentMaxRequests > 0)
                     {
