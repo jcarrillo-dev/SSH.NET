@@ -307,9 +307,21 @@ namespace Renci.SshNet
 
         public Task<T> WaitOnHandleAsync<T>(TaskCompletionSource<T> tcs, int millisecondsTimeout, CancellationToken cancellationToken)
         {
-            return tcs.Task.IsCompleted ? tcs.Task
-                : cancellationToken.IsCancellationRequested ? Task.FromCanceled<T>(cancellationToken)
-                : DoWaitAsync(tcs, millisecondsTimeout, cancellationToken);
+            if (tcs.Task.IsCompleted)
+            {
+                return tcs.Task;
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                // The request was sent: its source is cancelled too, so that an answer that arrives afterwards finds it
+                // completed and whoever made it disposes it (for a read, the array of the pool with the data of a file).
+                // Unless the answer won the race, which is then returned.
+                _ = tcs.TrySetCanceled(cancellationToken);
+                return tcs.Task;
+            }
+
+            return DoWaitAsync(tcs, millisecondsTimeout, cancellationToken);
 
             async Task<T> DoWaitAsync(TaskCompletionSource<T> tcs, int millisecondsTimeout, CancellationToken cancellationToken)
             {
