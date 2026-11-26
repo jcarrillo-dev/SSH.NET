@@ -202,9 +202,16 @@ namespace Renci.SshNet
         public void SendData(byte[] data, int offset, int count)
         {
             ObjectDisposedException.ThrowIf(_isDisposed, this);
-            EnsureSessionIsOpen();
 
-            _channel.SendData(data, offset, count);
+            // Read once: Disconnect, from Dispose on another thread, sets it to null meanwhile.
+            var channel = _channel;
+
+            if (channel is null || !channel.IsOpen)
+            {
+                throw new InvalidOperationException("The session is not open.");
+            }
+
+            channel.SendData(data, offset, count);
         }
 
         /// <summary>
@@ -266,13 +273,7 @@ namespace Renci.SshNet
         /// <exception cref="SshOperationTimeoutException">The handle did not get signaled within the specified timeout.</exception>
         public void WaitOnHandle(WaitHandle waitHandle, int millisecondsTimeout)
         {
-            var waitHandles = new[]
-                {
-                    _errorOccurredWaitHandle,
-                    _sessionDisconnectedWaitHandle,
-                    _channelClosedWaitHandle,
-                    waitHandle
-                };
+            var waitHandles = CreateWaitHandles(waitHandle);
 
             var result = WaitHandle.WaitAny(waitHandles, millisecondsTimeout);
             switch (result)
@@ -325,18 +326,20 @@ namespace Renci.SshNet
 
             async Task<T> DoWaitAsync(TaskCompletionSource<T> tcs, int millisecondsTimeout, CancellationToken cancellationToken)
             {
+                var waitHandles = CreateWaitHandles();
+
                 using RegisteredWait errorOccurredReg = new(
-                    _errorOccurredWaitHandle,
+                    waitHandles[0],
                     (tcs, _) => ((TaskCompletionSource<T>)tcs).TrySetException(_exception),
                     state: tcs);
 
                 using RegisteredWait sessionDisconnectedReg = new(
-                    _sessionDisconnectedWaitHandle,
+                    waitHandles[1],
                     static (tcs, _) => ((TaskCompletionSource<T>)tcs).TrySetException(new SshException("Connection was closed by the server.")),
                     state: tcs);
 
                 using RegisteredWait channelClosedReg = new(
-                    _channelClosedWaitHandle,
+                    waitHandles[2],
                     static (tcs, _) => ((TaskCompletionSource<T>)tcs).TrySetException(new SshException("Channel was closed.")),
                     state: tcs);
 
@@ -406,14 +409,26 @@ namespace Renci.SshNet
         /// <inheritdoc/>
         public WaitHandle[] CreateWaitHandleArray(WaitHandle waitHandle1, WaitHandle waitHandle2)
         {
-            return new WaitHandle[]
-                {
-                    _errorOccurredWaitHandle,
-                    _sessionDisconnectedWaitHandle,
-                    _channelClosedWaitHandle,
-                    waitHandle1,
-                    waitHandle2
-                };
+            return CreateWaitHandles(waitHandle1, waitHandle2);
+        }
+
+        // The wait handles of this session, followed by the given ones. Dispose sets them to null, and another thread may
+        // dispose the session while an operation is about to wait: the operation fails then as on a disposed session,
+        // instead of with an ArgumentNullException ("waitHandles[0]") for an element of the array.
+        private WaitHandle[] CreateWaitHandles(params WaitHandle[] waitHandles)
+        {
+            var errorOccurredWaitHandle = _errorOccurredWaitHandle;
+            var sessionDisconnectedWaitHandle = _sessionDisconnectedWaitHandle;
+            var channelClosedWaitHandle = _channelClosedWaitHandle;
+
+            ObjectDisposedException.ThrowIf(errorOccurredWaitHandle is null || sessionDisconnectedWaitHandle is null || channelClosedWaitHandle is null, this);
+
+            var all = new WaitHandle[SystemWaitHandleCount + waitHandles.Length];
+            all[0] = errorOccurredWaitHandle;
+            all[1] = sessionDisconnectedWaitHandle;
+            all[2] = channelClosedWaitHandle;
+            waitHandles.CopyTo(all, SystemWaitHandleCount);
+            return all;
         }
 
         private void Session_Disconnected(object sender, EventArgs e)
@@ -436,14 +451,6 @@ namespace Renci.SshNet
         private void SignalDisconnected()
         {
             Disconnected?.Invoke(this, EventArgs.Empty);
-        }
-
-        private void EnsureSessionIsOpen()
-        {
-            if (!IsOpen)
-            {
-                throw new InvalidOperationException("The session is not open.");
-            }
         }
 
         /// <summary>

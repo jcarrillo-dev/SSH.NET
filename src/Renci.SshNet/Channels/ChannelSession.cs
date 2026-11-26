@@ -260,9 +260,9 @@ namespace Renci.SshNet.Channels
         /// </returns>
         public bool SendPseudoTerminalRequest(string environmentVariable, uint columns, uint rows, uint width, uint height, IDictionary<TerminalModes, uint> terminalModeValues)
         {
-            _ = _channelRequestResponse.Reset();
+            var requestResponse = ResetRequestResponse();
             SendMessage(new ChannelRequestMessage(RemoteChannelNumber, new PseudoTerminalRequestInfo(environmentVariable, columns, rows, width, height, terminalModeValues)));
-            WaitOnHandle(_channelRequestResponse);
+            WaitOnHandle(requestResponse);
             return _channelRequestSuccess;
         }
 
@@ -278,9 +278,9 @@ namespace Renci.SshNet.Channels
         /// </returns>
         public bool SendX11ForwardingRequest(bool isSingleConnection, string protocol, byte[] cookie, uint screenNumber)
         {
-            _ = _channelRequestResponse.Reset();
+            var requestResponse = ResetRequestResponse();
             SendMessage(new ChannelRequestMessage(RemoteChannelNumber, new X11ForwardingRequestInfo(isSingleConnection, protocol, cookie, screenNumber)));
-            WaitOnHandle(_channelRequestResponse);
+            WaitOnHandle(requestResponse);
             return _channelRequestSuccess;
         }
 
@@ -294,9 +294,9 @@ namespace Renci.SshNet.Channels
         /// </returns>
         public bool SendEnvironmentVariableRequest(string variableName, string variableValue)
         {
-            _ = _channelRequestResponse.Reset();
+            var requestResponse = ResetRequestResponse();
             SendMessage(new ChannelRequestMessage(RemoteChannelNumber, new EnvironmentVariableRequestInfo(variableName, variableValue)));
-            WaitOnHandle(_channelRequestResponse);
+            WaitOnHandle(requestResponse);
             return _channelRequestSuccess;
         }
 
@@ -308,9 +308,9 @@ namespace Renci.SshNet.Channels
         /// </returns>
         public bool SendShellRequest()
         {
-            _ = _channelRequestResponse.Reset();
+            var requestResponse = ResetRequestResponse();
             SendMessage(new ChannelRequestMessage(RemoteChannelNumber, new ShellRequestInfo()));
-            WaitOnHandle(_channelRequestResponse);
+            WaitOnHandle(requestResponse);
             return _channelRequestSuccess;
         }
 
@@ -323,9 +323,9 @@ namespace Renci.SshNet.Channels
         /// </returns>
         public bool SendExecRequest(string command)
         {
-            _ = _channelRequestResponse.Reset();
+            var requestResponse = ResetRequestResponse();
             SendMessage(new ChannelRequestMessage(RemoteChannelNumber, new ExecRequestInfo(command, ConnectionInfo.Encoding)));
-            WaitOnHandle(_channelRequestResponse);
+            WaitOnHandle(requestResponse);
             return _channelRequestSuccess;
         }
 
@@ -338,9 +338,9 @@ namespace Renci.SshNet.Channels
         /// </returns>
         public bool SendBreakRequest(uint breakLength)
         {
-            _ = _channelRequestResponse.Reset();
+            var requestResponse = ResetRequestResponse();
             SendMessage(new ChannelRequestMessage(RemoteChannelNumber, new BreakRequestInfo(breakLength)));
-            WaitOnHandle(_channelRequestResponse);
+            WaitOnHandle(requestResponse);
             return _channelRequestSuccess;
         }
 
@@ -353,9 +353,9 @@ namespace Renci.SshNet.Channels
         /// </returns>
         public bool SendSubsystemRequest(string subsystem)
         {
-            _ = _channelRequestResponse.Reset();
+            var requestResponse = ResetRequestResponse();
             SendMessage(new ChannelRequestMessage(RemoteChannelNumber, new SubsystemRequestInfo(subsystem)));
-            WaitOnHandle(_channelRequestResponse);
+            WaitOnHandle(requestResponse);
             return _channelRequestSuccess;
         }
 
@@ -401,9 +401,9 @@ namespace Renci.SshNet.Channels
         /// </returns>
         public bool SendEndOfWriteRequest()
         {
-            _ = _channelRequestResponse.Reset();
+            var requestResponse = ResetRequestResponse();
             SendMessage(new ChannelRequestMessage(RemoteChannelNumber, new EndOfWriteRequestInfo()));
-            WaitOnHandle(_channelRequestResponse);
+            WaitOnHandle(requestResponse);
             return _channelRequestSuccess;
         }
 
@@ -415,10 +415,22 @@ namespace Renci.SshNet.Channels
         /// </returns>
         public bool SendKeepAliveRequest()
         {
-            _ = _channelRequestResponse.Reset();
+            var requestResponse = ResetRequestResponse();
             SendMessage(new ChannelRequestMessage(RemoteChannelNumber, new KeepAliveRequestInfo()));
-            WaitOnHandle(_channelRequestResponse);
+            WaitOnHandle(requestResponse);
             return _channelRequestSuccess;
+        }
+
+        // The handle of the response to a request, reset for this one. Dispose sets it to null, and another thread may dispose
+        // the channel meanwhile: the request fails then as on a disposed channel, instead of with a NullReferenceException.
+        private EventWaitHandle ResetRequestResponse()
+        {
+            var requestResponse = _channelRequestResponse;
+
+            ObjectDisposedException.ThrowIf(requestResponse is null, this);
+
+            _ = requestResponse.Reset();
+            return requestResponse;
         }
 
         /// <summary>

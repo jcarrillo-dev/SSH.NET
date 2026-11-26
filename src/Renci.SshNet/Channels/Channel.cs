@@ -629,6 +629,12 @@ namespace Renci.SshNet.Channels
         /// <param name="waitHandle">The wait handle.</param>
         protected void WaitOnHandle(WaitHandle waitHandle)
         {
+            // Dispose sets the wait handles of the channel to null, and another thread may dispose the channel while an
+            // operation is about to wait on one (the session that disconnects disposes the channel of a shell that is
+            // still opening): the operation fails then as on a disposed channel, instead of with the ArgumentNullException
+            // that the session gives for a null wait handle.
+            ObjectDisposedException.ThrowIf(waitHandle is null, this);
+
             _session.WaitOnHandle(waitHandle);
         }
 
