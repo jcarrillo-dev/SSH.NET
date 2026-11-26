@@ -513,6 +513,15 @@ namespace Renci.SshNet.Tests.Classes
                 }
             }
 
+            /// <summary>Delivers bytes from the server to the channel as they are, as a part of a packet that is cut.</summary>
+            public void SendRaw(byte[] data)
+            {
+                lock (_lock)
+                {
+                    ChannelDataReceived?.Invoke(this, new MessageEventArgs<ChannelDataMessage>(new ChannelDataMessage(ChannelNumber, data)));
+                }
+            }
+
             public void SendMessage(Message message)
             {
                 // One message at a time, as the message listener of a real session delivers them.
