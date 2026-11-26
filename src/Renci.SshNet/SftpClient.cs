@@ -32,6 +32,11 @@ namespace Renci.SshNet
         /// Holds the <see cref="ISftpSession"/> instance that is used to communicate to the
         /// SFTP server.
         /// </summary>
+        /// <remarks>
+        /// Each operation reads it once, into a local: <see cref="Dispose(bool)"/> and <see cref="OnDisconnecting"/> set it to
+        /// <see langword="null"/> on another thread meanwhile, and a second read would find it so. With the local, the
+        /// operation fails as the disposed session does.
+        /// </remarks>
         private ISftpSession? _sftpSession;
 
         /// <summary>
@@ -141,12 +146,9 @@ namespace Renci.SshNet
             {
                 CheckDisposed();
 
-                if (_sftpSession is null)
-                {
-                    throw new SshConnectionException("Client not connected.");
-                }
+                var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-                return _sftpSession.WorkingDirectory;
+                return sftpSession.WorkingDirectory;
             }
         }
 
@@ -161,12 +163,9 @@ namespace Renci.SshNet
             {
                 CheckDisposed();
 
-                if (_sftpSession is null)
-                {
-                    throw new SshConnectionException("Client not connected.");
-                }
+                var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-                return (int)_sftpSession.ProtocolVersion;
+                return (int)sftpSession.ProtocolVersion;
             }
         }
 
@@ -338,12 +337,9 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentNullException.ThrowIfNull(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            _sftpSession.ChangeDirectory(path);
+            sftpSession.ChangeDirectory(path);
         }
 
         /// <summary>
@@ -363,14 +359,11 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentNullException.ThrowIfNull(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            return _sftpSession.ChangeDirectoryAsync(path, cancellationToken);
+            return sftpSession.ChangeDirectoryAsync(path, cancellationToken);
         }
 
         /// <summary>
@@ -404,14 +397,11 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
-            _sftpSession.RequestMkDir(fullPath);
+            sftpSession.RequestMkDir(fullPath);
         }
 
         /// <summary>
@@ -430,14 +420,11 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+            var fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
 
-            await _sftpSession.RequestMkDirAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            await sftpSession.RequestMkDirAsync(fullPath, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -455,14 +442,11 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
-            _sftpSession.RequestRmDir(fullPath);
+            sftpSession.RequestRmDir(fullPath);
         }
 
         /// <inheritdoc />
@@ -471,16 +455,13 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+            var fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
 
-            await _sftpSession.RequestRmDirAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            await sftpSession.RequestRmDirAsync(fullPath, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -498,14 +479,11 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
-            _sftpSession.RequestRemove(fullPath);
+            sftpSession.RequestRemove(fullPath);
         }
 
         /// <inheritdoc />
@@ -514,15 +492,12 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
-            await _sftpSession.RequestRemoveAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            var fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+            await sftpSession.RequestRemoveAsync(fullPath, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -557,22 +532,19 @@ namespace Renci.SshNet
             ArgumentNullException.ThrowIfNull(oldPath);
             ArgumentNullException.ThrowIfNull(newPath);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var oldFullPath = _sftpSession.GetCanonicalPath(oldPath);
+            var oldFullPath = sftpSession.GetCanonicalPath(oldPath);
 
-            var newFullPath = _sftpSession.GetCanonicalPath(newPath);
+            var newFullPath = sftpSession.GetCanonicalPath(newPath);
 
             if (isPosix)
             {
-                _sftpSession.RequestPosixRename(oldFullPath, newFullPath);
+                sftpSession.RequestPosixRename(oldFullPath, newFullPath);
             }
             else
             {
-                _sftpSession.RequestRename(oldFullPath, newFullPath);
+                sftpSession.RequestRename(oldFullPath, newFullPath);
             }
         }
 
@@ -594,16 +566,13 @@ namespace Renci.SshNet
             ArgumentNullException.ThrowIfNull(oldPath);
             ArgumentNullException.ThrowIfNull(newPath);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            var oldFullPath = await _sftpSession.GetCanonicalPathAsync(oldPath, cancellationToken).ConfigureAwait(false);
-            var newFullPath = await _sftpSession.GetCanonicalPathAsync(newPath, cancellationToken).ConfigureAwait(false);
-            await _sftpSession.RequestRenameAsync(oldFullPath, newFullPath, cancellationToken).ConfigureAwait(false);
+            var oldFullPath = await sftpSession.GetCanonicalPathAsync(oldPath, cancellationToken).ConfigureAwait(false);
+            var newFullPath = await sftpSession.GetCanonicalPathAsync(newPath, cancellationToken).ConfigureAwait(false);
+            await sftpSession.RequestRenameAsync(oldFullPath, newFullPath, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -622,16 +591,13 @@ namespace Renci.SshNet
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
             ArgumentException.ThrowIfNullOrWhiteSpace(linkPath);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
-            var linkFullPath = _sftpSession.GetCanonicalPath(linkPath);
+            var linkFullPath = sftpSession.GetCanonicalPath(linkPath);
 
-            _sftpSession.RequestSymLink(fullPath, linkFullPath);
+            sftpSession.RequestSymLink(fullPath, linkFullPath);
         }
 
         /// <summary>
@@ -675,16 +641,13 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentNullException.ThrowIfNull(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+            var fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
 
-            var handle = await _sftpSession.RequestOpenDirAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            var handle = await sftpSession.RequestOpenDirAsync(fullPath, cancellationToken).ConfigureAwait(false);
             try
             {
                 var basePath = (fullPath[fullPath.Length - 1] == '/') ?
@@ -693,7 +656,7 @@ namespace Renci.SshNet
 
                 while (true)
                 {
-                    var files = await _sftpSession.RequestReadDirAsync(handle, cancellationToken).ConfigureAwait(false);
+                    var files = await sftpSession.RequestReadDirAsync(handle, cancellationToken).ConfigureAwait(false);
                     if (files is null)
                     {
                         break;
@@ -701,13 +664,13 @@ namespace Renci.SshNet
 
                     foreach (var file in files)
                     {
-                        yield return new SftpFile(_sftpSession, basePath + file.Key, file.Value);
+                        yield return new SftpFile(sftpSession, basePath + file.Key, file.Value);
                     }
                 }
             }
             finally
             {
-                await _sftpSession.RequestCloseAsync(handle, cancellationToken).ConfigureAwait(false);
+                await sftpSession.RequestCloseAsync(handle, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -780,16 +743,13 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentNullException.ThrowIfNull(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
-            var attributes = _sftpSession.RequestLStat(fullPath);
+            var attributes = sftpSession.RequestLStat(fullPath);
 
-            return new SftpFile(_sftpSession, fullPath, attributes);
+            return new SftpFile(sftpSession, fullPath, attributes);
         }
 
         /// <summary>
@@ -810,18 +770,15 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentNullException.ThrowIfNull(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+            var fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
 
-            var attributes = await _sftpSession.RequestLStatAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            var attributes = await sftpSession.RequestLStatAsync(fullPath, cancellationToken).ConfigureAwait(false);
 
-            return new SftpFile(_sftpSession, fullPath, attributes);
+            return new SftpFile(sftpSession, fullPath, attributes);
         }
 
         /// <summary>
@@ -841,12 +798,9 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
             /*
              * Using SSH_FXP_REALPATH is not an alternative as the SFTP specification has not always
@@ -869,7 +823,7 @@ namespace Renci.SshNet
 
             try
             {
-                _ = _sftpSession.RequestLStat(fullPath);
+                _ = sftpSession.RequestLStat(fullPath);
                 return true;
             }
             catch (SftpPathNotFoundException)
@@ -897,14 +851,11 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+            var fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
 
             /*
              * Using SSH_FXP_REALPATH is not an alternative as the SFTP specification has not always
@@ -927,7 +878,7 @@ namespace Renci.SshNet
 
             try
             {
-                _ = await _sftpSession.RequestLStatAsync(fullPath, cancellationToken).ConfigureAwait(false);
+                _ = await sftpSession.RequestLStatAsync(fullPath, cancellationToken).ConfigureAwait(false);
                 return true;
             }
             catch (SftpPathNotFoundException)
@@ -1467,14 +1418,11 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentNullException.ThrowIfNull(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
-            return _sftpSession.RequestStatVfs(fullPath);
+            return sftpSession.RequestStatVfs(fullPath);
         }
 
         /// <summary>
@@ -1494,15 +1442,12 @@ namespace Renci.SshNet
             CheckDisposed();
             ArgumentNullException.ThrowIfNull(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            var fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
-            return await _sftpSession.RequestStatVfsAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            var fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+            return await sftpSession.RequestStatVfsAsync(fullPath, cancellationToken).ConfigureAwait(false);
         }
 
         #region File Methods
@@ -2155,14 +2100,11 @@ namespace Renci.SshNet
         {
             CheckDisposed();
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
-            return _sftpSession.RequestLStat(fullPath);
+            return sftpSession.RequestLStat(fullPath);
         }
 
         /// <summary>
@@ -2182,14 +2124,11 @@ namespace Renci.SshNet
         {
             CheckDisposed();
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+            var fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
 
-            return await _sftpSession.RequestLStatAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            return await sftpSession.RequestLStatAsync(fullPath, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2204,14 +2143,11 @@ namespace Renci.SshNet
         {
             CheckDisposed();
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
-            _sftpSession.RequestSetStat(fullPath, fileAttributes);
+            sftpSession.RequestSetStat(fullPath, fileAttributes);
         }
 
         #endregion // File Methods
@@ -2404,14 +2340,11 @@ namespace Renci.SshNet
         {
             ArgumentNullException.ThrowIfNull(path);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
-            var fullPath = _sftpSession.GetCanonicalPath(path);
+            var fullPath = sftpSession.GetCanonicalPath(path);
 
-            var handle = _sftpSession.RequestOpenDir(fullPath);
+            var handle = sftpSession.RequestOpenDir(fullPath);
 
             var basePath = fullPath;
 
@@ -2426,13 +2359,13 @@ namespace Renci.SshNet
 
             var result = new List<ISftpFile>();
 
-            var files = _sftpSession.RequestReadDir(handle);
+            var files = sftpSession.RequestReadDir(handle);
 
             while (files is not null)
             {
                 foreach (var f in files)
                 {
-                    result.Add(new SftpFile(_sftpSession,
+                    result.Add(new SftpFile(sftpSession,
                                             string.Format(CultureInfo.InvariantCulture, "{0}{1}", basePath, f.Key),
                                             f.Value));
                 }
@@ -2446,10 +2379,10 @@ namespace Renci.SshNet
                     ThreadAbstraction.ExecuteThread(() => listCallback(result.Count));
                 }
 
-                files = _sftpSession.RequestReadDir(handle);
+                files = sftpSession.RequestReadDir(handle);
             }
 
-            _sftpSession.RequestClose(handle);
+            sftpSession.RequestClose(handle);
 
             return result;
         }
@@ -2467,19 +2400,16 @@ namespace Renci.SshNet
             Debug.Assert(output is not null);
             Debug.Assert(isAsync || cancellationToken == default);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             SftpFileStream sftpStream;
 
             if (isAsync)
             {
-                var fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+                var fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
 
                 sftpStream = await SftpFileStream.OpenAsync(
-                    _sftpSession,
+                    sftpSession,
                     fullPath,
                     FileMode.Open,
                     FileAccess.Read,
@@ -2489,10 +2419,10 @@ namespace Renci.SshNet
             }
             else
             {
-                var fullPath = _sftpSession.GetCanonicalPath(path);
+                var fullPath = sftpSession.GetCanonicalPath(path);
 
                 sftpStream = SftpFileStream.Open(
-                    _sftpSession,
+                    sftpSession,
                     fullPath,
                     FileMode.Open,
                     FileAccess.Read,
@@ -2580,29 +2510,63 @@ namespace Renci.SshNet
         {
             Debug.Assert(isAsync || cancellationToken == default);
 
-            if (_sftpSession is null)
-            {
-                throw new SshConnectionException("Client not connected.");
-            }
+            var sftpSession = _sftpSession ?? throw new SshConnectionException("Client not connected.");
 
             string fullPath;
             byte[] handle;
 
             if (isAsync)
             {
-                fullPath = await _sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
-                handle = await _sftpSession.RequestOpenAsync(fullPath, flags, cancellationToken).ConfigureAwait(false);
+                fullPath = await sftpSession.GetCanonicalPathAsync(path, cancellationToken).ConfigureAwait(false);
+                handle = await sftpSession.RequestOpenAsync(fullPath, flags, cancellationToken).ConfigureAwait(false);
             }
             else
             {
-                fullPath = _sftpSession.GetCanonicalPath(path);
-                handle = _sftpSession.RequestOpen(fullPath, flags);
+                fullPath = sftpSession.GetCanonicalPath(path);
+                handle = sftpSession.RequestOpen(fullPath, flags);
             }
 
+            var isUploaded = false;
+
+            try
+            {
+                await UploadFileData(sftpSession, handle, input, asyncResult, uploadProgress, isAsync, startOffset, cancellationToken).ConfigureAwait(false);
+                isUploaded = true;
+            }
+            finally
+            {
+                if (!isUploaded)
+                {
+                    // Also when the upload fails: the file does not stay open on the server.
+                    await CloseAfterFailedUpload(sftpSession, handle, isAsync).ConfigureAwait(false);
+                }
+            }
+
+            if (isAsync)
+            {
+                await sftpSession.RequestCloseAsync(handle, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                sftpSession.RequestClose(handle);
+            }
+        }
+
+        // Sends the data of the file in write requests without waiting for each response, and waits for all of them.
+        private async Task UploadFileData(
+            ISftpSession sftpSession,
+            byte[] handle,
+            Stream input,
+            SftpUploadAsyncResult? asyncResult,
+            IProgress<UploadFileProgressReport>? uploadProgress,
+            bool isAsync,
+            ulong startOffset,
+            CancellationToken cancellationToken)
+        {
             var offset = startOffset;
 
             // create buffer of optimal length
-            var dataCapacity = (int)_sftpSession.CalculateOptimalWriteLength(_bufferSize, handle);
+            var dataCapacity = (int)sftpSession.CalculateOptimalWriteLength(_bufferSize, handle);
 
             using var buffer = new SftpWriteRequestBuffer(handle, dataCapacity, usePool: true);
 
@@ -2610,11 +2574,13 @@ namespace Renci.SshNet
 
             Debug.Assert(dataBuffer.Count >= dataCapacity);
 
-            var expectedResponses = 0;
+            // The responses to wait for: one for each write request, and one more for this method, which it gives up once
+            // the last request is sent. The handle is set when they reach zero, or at the first failure, and never reset.
+            // With a count from zero and a reset before each request, the response to the previous request could bring
+            // the count to zero, the next request be counted and the handle reset, and only then that response set it:
+            // the wait at the end returned with the last request unanswered, and a failure of it went unreported.
+            var expectedResponses = 1;
 
-            // We will send out all the write requests without waiting for each response.
-            // Afterwards, we may wait on this handle until all responses are received
-            // or an error has occurred.
             using var mres = new ManualResetEventSlim(initialState: false);
 
             ExceptionDispatchInfo? exception = null;
@@ -2647,9 +2613,8 @@ namespace Renci.SshNet
                 var writtenBytes = offset + (ulong)bytesRead;
 
                 _ = Interlocked.Increment(ref expectedResponses);
-                mres.Reset();
 
-                _sftpSession.RequestWrite(buffer, s =>
+                sftpSession.RequestWrite(buffer, s =>
                 {
                     var setHandle = false;
 
@@ -2687,31 +2652,46 @@ namespace Renci.SshNet
                 offset += (ulong)bytesRead;
             }
 
-            // Make sure the read of exception cannot be executed ahead of
-            // the read of expectedResponses so that we do not miss an
-            // exception.
-
-            if (Volatile.Read(ref expectedResponses) != 0)
+            // The response of this method: once every request is sent, it waits only for those still unanswered. The
+            // interlocked decrement also keeps the read of exception below from moving ahead of it.
+            if (Interlocked.Decrement(ref expectedResponses) != 0)
             {
                 if (isAsync)
                 {
-                    await _sftpSession.WaitOnHandleAsync(mres.WaitHandle, _operationTimeout, cancellationToken).ConfigureAwait(false);
+                    await sftpSession.WaitOnHandleAsync(mres.WaitHandle, _operationTimeout, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    _sftpSession.WaitOnHandle(mres.WaitHandle, _operationTimeout);
+                    sftpSession.WaitOnHandle(mres.WaitHandle, _operationTimeout);
                 }
             }
 
             exception?.Throw();
+        }
 
-            if (isAsync)
+        // The upload failed: its exception is the one thrown. The handle is still closed if the channel is open, so that the
+        // file does not stay open on the server; if the close fails too, it is for the same cause (as with a failed read).
+        private static async Task CloseAfterFailedUpload(ISftpSession session, byte[] handle, bool isAsync)
+        {
+            if (!session.IsOpen)
             {
-                await _sftpSession.RequestCloseAsync(handle, cancellationToken).ConfigureAwait(false);
+                return;
             }
-            else
+
+            try
             {
-                _sftpSession.RequestClose(handle);
+                if (isAsync)
+                {
+                    await session.RequestCloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                }
+                else
+                {
+                    session.RequestClose(handle);
+                }
+            }
+            catch (Exception ex) when (ex is SshException or InvalidOperationException)
+            {
+                session.SessionLoggerFactory.CreateLogger<SftpClient>().LogInformation(ex, "Closing the handle after a failed upload failed too.");
             }
         }
 #pragma warning restore CA1849 // Call async methods when in an async method
