@@ -1070,10 +1070,22 @@ namespace Renci.SshNet
         {
             ArgumentNullException.ThrowIfNull(waitHandle);
 
+            // Dispose sets them to null, also while another thread is about to wait here (a channel that closes after it
+            // found the session connected): the session is then disconnected for the wait, instead of an
+            // ArgumentNullException for an element of the array.
+            var exceptionWaitHandle = _exceptionWaitHandle;
+            var messageListenerCompleted = _messageListenerCompleted;
+
+            if (exceptionWaitHandle is null || messageListenerCompleted is null)
+            {
+                exception = null;
+                return WaitResult.Disconnected;
+            }
+
             var waitHandles = new[]
                 {
-                    _exceptionWaitHandle,
-                    _messageListenerCompleted,
+                    exceptionWaitHandle,
+                    messageListenerCompleted,
                     waitHandle
                 };
 
@@ -1128,14 +1140,23 @@ namespace Renci.SshNet
         /// <exception cref="SshConnectionException">A received package was invalid or failed the message integrity check.</exception>
         /// <exception cref="SshOperationTimeoutException">None of the handles are signaled in time and the session is not disconnecting.</exception>
         /// <exception cref="SocketException">A socket error was signaled while receiving messages from the server.</exception>
+        /// <exception cref="ObjectDisposedException">The session was disposed.</exception>
         internal void WaitOnHandle(WaitHandle waitHandle, TimeSpan timeout)
         {
+            // Dispose sets them to null, also while another thread is about to wait here (it disposes the client while a
+            // channel opens): the wait fails then as on a disposed session, instead of with an ArgumentNullException for
+            // an element of the array. Checked first: the handle to wait on may be one that the same Dispose set to null.
+            var exceptionWaitHandle = _exceptionWaitHandle;
+            var messageListenerCompleted = _messageListenerCompleted;
+
+            ObjectDisposedException.ThrowIf(exceptionWaitHandle is null || messageListenerCompleted is null, this);
+
             ArgumentNullException.ThrowIfNull(waitHandle);
 
             var waitHandles = new[]
                 {
-                    _exceptionWaitHandle,
-                    _messageListenerCompleted,
+                    exceptionWaitHandle,
+                    messageListenerCompleted,
                     waitHandle
                 };
 
