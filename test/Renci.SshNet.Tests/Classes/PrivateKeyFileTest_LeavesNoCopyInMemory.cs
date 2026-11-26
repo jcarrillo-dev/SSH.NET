@@ -12,10 +12,10 @@ using Renci.SshNet.Tests.Common;
 namespace Renci.SshNet.Tests.Classes
 {
     /// <summary>
-    /// Once a key file is read and disposed, the private part of an Ed25519 or ECDSA key is nowhere in the memory of the
-    /// process in the form that the readers hold it (as the file has it): an array that a reader or a cipher creates and
-    /// abandons without clearing it is found here, also one that never went through <see cref="SensitiveArrays"/>, which
-    /// the other tests cannot see.
+    /// Reading a key file and disposing it leaves no copy of the private part of an Ed25519 or ECDSA key in the memory of
+    /// the process, in the form that the readers hold it (as the file has it): an array that a reader or a cipher creates
+    /// and abandons without clearing it is found here, also one that never went through <see cref="SensitiveArrays"/>,
+    /// which the other tests cannot see.
     /// </summary>
     /// <remarks>
     /// The collector is held off meanwhile, so that nothing is moved. RSA keys are left out: importing their parameters
@@ -51,26 +51,22 @@ namespace Renci.SshNet.Tests.Classes
             ProcessMemory.SkipUnlessLinux();
 
             var file = ReadAll(name);
-            int copies;
+            int before;
+            int after;
 
             using (PinnedArrayAssert.NoCollections())
             {
-                byte[] masked;
-
-                using (var stream = new MemoryStream(file))
-                using (var keyFile = new PrivateKeyFile(stream, passPhrase))
-                {
-                    masked = MaskedPrivatePart(keyFile.Key);
-                }
-
-                copies = ProcessMemory.CountCopies(masked);
+                // Other tests may have left keys of the same file without disposing them, with their private part: what is
+                // counted is what one more reading adds.
+                var masked = OpenAndDispose(file, passPhrase);
 
                 // In a PuTTY version 2 file, also the key that the pass phrase derives (the first hash of the key
                 // derivation): it decrypts the file, and only the pass phrase is needed to compute it.
-                if (name.StartsWith("Key.PuTTY2.", StringComparison.Ordinal) && passPhrase is not null)
-                {
-                    copies += ProcessMemory.CountCopies(MaskedPuTTY2DerivedKey(passPhrase));
-                }
+                var maskedDerivedKey = name.StartsWith("Key.PuTTY2.", StringComparison.Ordinal) && passPhrase is not null ? MaskedPuTTY2DerivedKey(passPhrase) : null;
+
+                before = Count(masked, maskedDerivedKey);
+                _ = OpenAndDispose(file, passPhrase);
+                after = Count(masked, maskedDerivedKey);
 
                 Assert.AreEqual(
                     System.Runtime.GCLatencyMode.NoGCRegion,
@@ -78,7 +74,22 @@ namespace Renci.SshNet.Tests.Classes
                     "A collection happened while the key was read: what it moved could not be told apart.");
             }
 
-            Assert.AreEqual(0, copies, "The private part of the key is still in the memory of the process.");
+            Assert.AreEqual(before, after, "Reading the key file left a copy of its private part in the memory of the process.");
+        }
+
+        // Reads the key file and disposes it; returns its private part, masked.
+        private static byte[] OpenAndDispose(byte[] file, string passPhrase)
+        {
+            using (var stream = new MemoryStream(file))
+            using (var keyFile = new PrivateKeyFile(stream, passPhrase))
+            {
+                return MaskedPrivatePart(keyFile.Key);
+            }
+        }
+
+        private static int Count(byte[] masked, byte[] maskedDerivedKey)
+        {
+            return ProcessMemory.CountCopies(masked) + (maskedDerivedKey is null ? 0 : ProcessMemory.CountCopies(maskedDerivedKey));
         }
 
         // The first bytes of the private part, written straight into a pinned array and masked there.
