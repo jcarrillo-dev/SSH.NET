@@ -64,111 +64,117 @@ namespace Renci.SshNet
             public Key Parse()
             {
                 byte[] privateKey;
-                HMAC hmac;
-                switch (_encryptionType)
-                {
-                    case "aes256-cbc":
-                        if (_passPhrase is null || _passPhrase.Length == 0)
-                        {
-                            throw new SshPassPhraseNullOrEmptyException("Private key is encrypted but passphrase is empty.");
-                        }
-
-                        byte[] cipherKey;
-                        byte[] cipherIV;
-                        switch (_version)
-                        {
-                            case "3":
-                                ArgumentException.ThrowIfNullOrEmpty(_argon2Type);
-                                ArgumentException.ThrowIfNullOrEmpty(_argon2Iterations);
-                                ArgumentException.ThrowIfNullOrEmpty(_argon2Memory);
-                                ArgumentException.ThrowIfNullOrEmpty(_argon2Parallelism);
-                                ArgumentException.ThrowIfNullOrEmpty(_argon2Salt);
-
-                                var keyData = Argon2(
-                                    _argon2Type,
-                                    Convert.ToInt32(_argon2Iterations),
-                                    Convert.ToInt32(_argon2Memory),
-                                    Convert.ToInt32(_argon2Parallelism),
-                                    Convert.FromHexString(_argon2Salt),
-                                    _passPhrase,
-                                    _sensitive);
-
-                                cipherKey = _sensitive.Copy("cipher key", keyData.AsSpan(0, 32));
-                                cipherIV = _sensitive.Copy("cipher iv", keyData.AsSpan(32, 16));
-
-                                var macKey = _sensitive.Copy("mac key", keyData.AsSpan(48, 32));
-                                hmac = new HMACSHA256(macKey);
-
-                                break;
-                            case "2":
-                                keyData = V2KDF(_passPhrase, _sensitive);
-
-                                cipherKey = _sensitive.Copy("cipher key", keyData.AsSpan(0, 32));
-                                cipherIV = new byte[16];
-
-                                var macKeyInput = _sensitive.Allocate("mac key input", MacKeyPrefix.Length + _passPhrase.Length);
-                                MacKeyPrefix.CopyTo(macKeyInput);
-                                _passPhrase.AsSpan().CopyTo(macKeyInput.AsSpan(MacKeyPrefix.Length));
-#if NET
-                                macKey = _sensitive.Allocate("mac key", SHA1.HashSizeInBytes);
-                                _ = SHA1.HashData(macKeyInput, macKey);
-#else
-                                macKey = _sensitive.Add("mac key", SHA1.HashData(macKeyInput));
-#endif
-                                hmac = new HMACSHA1(macKey);
-
-                                break;
-                            default:
-                                throw new SshException("PuTTY key file version " + _version + " is not supported");
-                        }
-
-                        // Straight into a pinned array: the private blob of the file is whole AES blocks.
-                        using (var cipher = new AesCipher(cipherKey, cipherIV, AesCipherMode.CBC, pkcs7Padding: false))
-                        {
-                            privateKey = _sensitive.Allocate("private section", _data.Length);
-                            _ = cipher.Decrypt(_data, 0, _data.Length, privateKey, 0);
-                        }
-
-                        break;
-                    case "none":
-                        switch (_version)
-                        {
-                            case "3":
-                                hmac = new HMACSHA256(Array.Empty<byte>());
-                                break;
-                            case "2":
-                                var macKey = SHA1.HashData(Encoding.UTF8.GetBytes("putty-private-key-file-mac-key"));
-                                hmac = new HMACSHA1(macKey);
-                                break;
-                            default:
-                                throw new SshException("PuTTY key file version " + _version + " is not supported");
-                        }
-
-                        privateKey = _data;
-                        break;
-                    default:
-                        throw new SshException("Encryption " + _encryptionType + " is not supported for PuTTY key file");
-                }
-
-                // The data of the MAC holds the private key: it is written in an array of its exact length, as a stream that
-                // grows would leave copies behind.
-                var macData = _sensitive.Allocate(
-                    "mac data",
-                    (5 * 4) + Encoding.UTF8.GetByteCount(_algorithmName) + Encoding.UTF8.GetByteCount(_encryptionType) + Encoding.UTF8.GetByteCount(_comment) + _publicKey.Length + privateKey.Length);
-                using (var macStream = new SshDataStream(macData))
-                {
-                    macStream.Write(_algorithmName, Encoding.UTF8);
-                    macStream.Write(_encryptionType, Encoding.UTF8);
-                    macStream.Write(_comment, Encoding.UTF8);
-                    macStream.WriteBinary(_publicKey);
-                    macStream.WriteBinary(privateKey);
-                    Debug.Assert(macStream.Position == macData.Length, "The data of the MAC does not fill its array.");
-                }
-
                 byte[] macValue;
-                using (hmac)
+                HMAC? hmac = null;
+
+                // The HMAC keeps a copy of its key until it is disposed, also when the reading fails before the MAC.
+                try
                 {
+                    switch (_encryptionType)
+                    {
+                        case "aes256-cbc":
+                            if (_passPhrase is null || _passPhrase.Length == 0)
+                            {
+                                throw new SshPassPhraseNullOrEmptyException("Private key is encrypted but passphrase is empty.");
+                            }
+
+                            byte[] cipherKey;
+                            byte[] cipherIV;
+                            switch (_version)
+                            {
+                                case "3":
+                                    ArgumentException.ThrowIfNullOrEmpty(_argon2Type);
+                                    ArgumentException.ThrowIfNullOrEmpty(_argon2Iterations);
+                                    ArgumentException.ThrowIfNullOrEmpty(_argon2Memory);
+                                    ArgumentException.ThrowIfNullOrEmpty(_argon2Parallelism);
+                                    ArgumentException.ThrowIfNullOrEmpty(_argon2Salt);
+
+                                    var keyData = Argon2(
+                                        _argon2Type,
+                                        Convert.ToInt32(_argon2Iterations),
+                                        Convert.ToInt32(_argon2Memory),
+                                        Convert.ToInt32(_argon2Parallelism),
+                                        Convert.FromHexString(_argon2Salt),
+                                        _passPhrase,
+                                        _sensitive);
+
+                                    cipherKey = _sensitive.Copy("cipher key", keyData.AsSpan(0, 32));
+                                    cipherIV = _sensitive.Copy("cipher iv", keyData.AsSpan(32, 16));
+
+                                    var macKey = _sensitive.Copy("mac key", keyData.AsSpan(48, 32));
+                                    hmac = new HMACSHA256(macKey);
+
+                                    break;
+                                case "2":
+                                    keyData = V2KDF(_passPhrase, _sensitive);
+
+                                    cipherKey = _sensitive.Copy("cipher key", keyData.AsSpan(0, 32));
+                                    cipherIV = new byte[16];
+
+                                    var macKeyInput = _sensitive.Allocate("mac key input", MacKeyPrefix.Length + _passPhrase.Length);
+                                    MacKeyPrefix.CopyTo(macKeyInput);
+                                    _passPhrase.AsSpan().CopyTo(macKeyInput.AsSpan(MacKeyPrefix.Length));
+#if NET
+                                    macKey = _sensitive.Allocate("mac key", SHA1.HashSizeInBytes);
+                                    _ = SHA1.HashData(macKeyInput, macKey);
+#else
+                                    macKey = _sensitive.Add("mac key", SHA1.HashData(macKeyInput));
+#endif
+                                    hmac = new HMACSHA1(macKey);
+
+                                    break;
+                                default:
+                                    throw new SshException("PuTTY key file version " + _version + " is not supported");
+                            }
+
+                            // Straight into a pinned array: the private blob of the file is whole AES blocks.
+                            using (var cipher = new AesCipher(cipherKey, cipherIV, AesCipherMode.CBC, pkcs7Padding: false))
+                            {
+                                privateKey = _sensitive.Allocate("private section", _data.Length);
+                                _ = cipher.Decrypt(_data, 0, _data.Length, privateKey, 0);
+                            }
+
+                            break;
+                        case "none":
+                            switch (_version)
+                            {
+                                case "3":
+                                    hmac = new HMACSHA256(Array.Empty<byte>());
+                                    break;
+                                case "2":
+                                    var macKey = SHA1.HashData(Encoding.UTF8.GetBytes("putty-private-key-file-mac-key"));
+                                    hmac = new HMACSHA1(macKey);
+                                    break;
+                                default:
+                                    throw new SshException("PuTTY key file version " + _version + " is not supported");
+                            }
+
+                            privateKey = _data;
+                            break;
+                        default:
+                            throw new SshException("Encryption " + _encryptionType + " is not supported for PuTTY key file");
+                    }
+
+                    // The data of the MAC holds the private key: it is written in an array of its exact length, as a stream that
+                    // grows would leave copies behind.
+                    var macData = _sensitive.Allocate(
+                        "mac data",
+                        (5 * 4) + Encoding.UTF8.GetByteCount(_algorithmName) + Encoding.UTF8.GetByteCount(_encryptionType) + Encoding.UTF8.GetByteCount(_comment) + _publicKey.Length + privateKey.Length);
+                    using (var macStream = new SshDataStream(macData))
+                    {
+                        macStream.Write(_algorithmName, Encoding.UTF8);
+                        macStream.Write(_encryptionType, Encoding.UTF8);
+                        macStream.Write(_comment, Encoding.UTF8);
+                        macStream.WriteBinary(_publicKey);
+                        macStream.WriteBinary(privateKey);
+                        Debug.Assert(macStream.Position == macData.Length, "The data of the MAC does not fill its array.");
+                    }
+
                     macValue = hmac.ComputeHash(macData);
+                }
+                finally
+                {
+                    hmac?.Dispose();
                 }
 
                 var reference = Convert.FromHexString(_mac);

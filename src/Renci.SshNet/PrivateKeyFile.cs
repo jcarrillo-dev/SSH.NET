@@ -229,9 +229,18 @@ namespace Renci.SshNet
 
             if (certificateFileName is not null)
             {
-                using (var certificateFile = File.OpenRead(certificateFileName))
+                try
                 {
-                    OpenCertificate(certificateFile);
+                    using (var certificateFile = File.OpenRead(certificateFileName))
+                    {
+                        OpenCertificate(certificateFile);
+                    }
+                }
+                catch
+                {
+                    // The key was built: nobody else can dispose it, and it holds a copy of its private part.
+                    DisposeKey(_key);
+                    throw;
                 }
 
                 Debug.Assert(Certificate is not null, $"{nameof(Certificate)} is null.");
@@ -269,7 +278,16 @@ namespace Renci.SshNet
 
             if (certificate is not null)
             {
-                OpenCertificate(certificate);
+                try
+                {
+                    OpenCertificate(certificate);
+                }
+                catch
+                {
+                    // The key was built: nobody else can dispose it, and it holds a copy of its private part.
+                    DisposeKey(_key);
+                    throw;
+                }
 
                 Debug.Assert(Certificate is not null, $"{nameof(Certificate)} is null.");
             }
@@ -672,6 +690,15 @@ namespace Renci.SshNet
                 disposableKey.Dispose();
 
                 _isDisposed = true;
+            }
+        }
+
+        // A key that was built for a reading that fails afterwards: what it keeps of the private part is cleared.
+        private static void DisposeKey(Key key)
+        {
+            if (key is IDisposable disposable)
+            {
+                disposable.Dispose();
             }
         }
 

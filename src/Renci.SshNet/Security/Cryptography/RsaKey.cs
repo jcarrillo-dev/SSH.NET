@@ -216,6 +216,12 @@ namespace Renci.SshNet.Security
             {
                 RSA.ImportParameters(parameters);
             }
+            catch
+            {
+                // An invalid key: nobody will dispose this one, and what was imported is released now.
+                RSA.Dispose();
+                throw;
+            }
             finally
             {
                 foreach (var privateParameter in new[] { parameters.D, parameters.P, parameters.Q, parameters.DP, parameters.DQ, parameters.InverseQ })

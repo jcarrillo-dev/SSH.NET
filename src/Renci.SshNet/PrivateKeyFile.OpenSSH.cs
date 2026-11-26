@@ -241,21 +241,31 @@ namespace Renci.SshNet
                         throw new SshException("OpenSSH key type '" + keyType + "' is not supported.");
                 }
 
-                parsedKey.Comment = privateKeyReader.ReadString(Encoding.UTF8);
-
-                // The list of privatekey/comment pairs is padded with the bytes 1, 2, 3, ...
-                // until the total length is a multiple of the cipher block size.
-                int b, i = 0;
-
-                while ((b = privateKeyReader.ReadByte()) != -1)
+                try
                 {
-                    if (b != i + 1)
-                    {
-                        throw new SshException("Padding of openssh key format contained wrong byte at position: " +
-                                               i.ToString(CultureInfo.InvariantCulture));
-                    }
+                    parsedKey.Comment = privateKeyReader.ReadString(Encoding.UTF8);
 
-                    i++;
+                    // The list of privatekey/comment pairs is padded with the bytes 1, 2, 3, ...
+                    // until the total length is a multiple of the cipher block size.
+                    int b, i = 0;
+
+                    while ((b = privateKeyReader.ReadByte()) != -1)
+                    {
+                        if (b != i + 1)
+                        {
+                            throw new SshException("Padding of openssh key format contained wrong byte at position: " +
+                                                   i.ToString(CultureInfo.InvariantCulture));
+                        }
+
+                        i++;
+                    }
+                }
+                catch
+                {
+                    // The key holds a copy of its private part that only its Dispose clears: a file that fails after
+                    // the key is built does not leave it behind.
+                    DisposeKey(parsedKey);
+                    throw;
                 }
 
                 return parsedKey;

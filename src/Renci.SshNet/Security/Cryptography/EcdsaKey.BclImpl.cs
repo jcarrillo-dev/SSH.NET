@@ -36,7 +36,16 @@ namespace Renci.SshNet.Security
                     PrivateKey = d;
                 }
 
-                Ecdsa = ECDsa.Create(parameter);
+                try
+                {
+                    Ecdsa = ECDsa.Create(parameter);
+                }
+                catch
+                {
+                    // An invalid key: nobody will dispose this one, and its copy of the private key is cleared here.
+                    SensitiveArrays.Clear("private key", PrivateKey);
+                    throw;
+                }
 
                 _hashAlgorithmName = KeyLength switch
                 {
