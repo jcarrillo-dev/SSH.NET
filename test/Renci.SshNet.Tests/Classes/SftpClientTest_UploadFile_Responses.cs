@@ -111,11 +111,16 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestMethod]
-        public void UploadFile_AnAnswerArrivesAfterTheUploadFailed_DoesNotThrow()
+        public void UploadFile_AnAnswerArrivesAfterTheUploadGaveUpWaiting_DoesNotThrow()
         {
-            _ = Assert.ThrowsExactly<IOException>(() => _client.UploadFile(new FailingStream(4), "file"));
+            // The wait for the answers times out, as the real one does after the operation timeout.
+            _sftpSessionMock.Setup(p => p.WaitOnHandle(It.IsAny<WaitHandle>(), It.IsAny<int>()))
+                .Throws(new SshOperationTimeoutException("Operation has timed out."));
 
-            // The write that was sent before the input failed is answered now: nobody waits for it anymore.
+            _ = Assert.ThrowsExactly<SshOperationTimeoutException>(() => _client.UploadFile(new MemoryStream(new byte[4]), "file"));
+
+            // The write is answered now, when nobody waits for it anymore: setting the handle of the upload, which was
+            // disposed, would raise an ObjectDisposedException on the thread of the answers.
             Assert.HasCount(1, _pending);
             Answer(0, StatusCode.Ok);
         }
