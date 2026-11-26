@@ -25,7 +25,14 @@ namespace Renci.SshNet.Sftp
         private readonly Dictionary<uint, SftpRequest> _requests = new Dictionary<uint, SftpRequest>();
         private readonly ISftpResponseFactory _sftpResponseFactory;
         private readonly Encoding _encoding;
+
+        // OnDataReceived runs on the message listener thread, and Dispose may run meanwhile on another thread, or on that
+        // one from a callback that OnDataReceived runs: _buffer is cleared by Dispose when no OnDataReceived is using it,
+        // and otherwise by OnDataReceived when it ends.
+        private readonly Lock _bufferLock = new Lock();
         private ArrayBuffer _buffer = new(32 * 1024);
+        private bool _isReceiving;
+        private bool _isBufferReleased;
         private EventWaitHandle _sftpVersionConfirmed = new AutoResetEvent(initialState: false);
         private IDictionary<string, string> _supportedExtensions;
 
@@ -219,6 +226,36 @@ namespace Renci.SshNet.Sftp
 
         protected override void OnDataReceived(ArraySegment<byte> data)
         {
+            lock (_bufferLock)
+            {
+                if (_isBufferReleased)
+                {
+                    return;
+                }
+
+                _isReceiving = true;
+            }
+
+            try
+            {
+                ReceiveData(data);
+            }
+            finally
+            {
+                lock (_bufferLock)
+                {
+                    _isReceiving = false;
+
+                    if (_isBufferReleased)
+                    {
+                        ClearBuffer();
+                    }
+                }
+            }
+        }
+
+        private void ReceiveData(ArraySegment<byte> data)
+        {
             // If the buffer is empty then skip a copy and read packets
             // directly out of the given data.
             if (_buffer.ActiveLength == 0)
@@ -327,7 +364,26 @@ namespace Renci.SshNet.Sftp
                     _sftpVersionConfirmed = null;
                     sftpVersionConfirmed.Dispose();
                 }
+
+                // What is left in the buffer is a packet that did not arrive whole, as when a transfer is cut: it may hold
+                // the data of a file.
+                lock (_bufferLock)
+                {
+                    _isBufferReleased = true;
+
+                    if (!_isReceiving)
+                    {
+                        ClearBuffer();
+                    }
+                }
             }
+        }
+
+        // Called with _bufferLock held.
+        private void ClearBuffer()
+        {
+            _buffer.DangerousGetUnderlyingBuffer().AsSpan().Clear();
+            _buffer.DiscardAll();
         }
 
         private void SendRequest(SftpRequest request)
