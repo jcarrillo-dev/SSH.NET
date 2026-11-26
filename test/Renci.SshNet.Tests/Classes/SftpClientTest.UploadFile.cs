@@ -144,7 +144,6 @@ namespace Renci.SshNet.Tests.Classes
                                         Handle = "file"u8.ToArray()
                                     }.GetBytes())));
                     }
-
                     else if (dataMsg.Data[sizeof(uint)] == (byte)SftpMessageTypes.Close)
                     {
                         Closes++;
