@@ -101,7 +101,7 @@ namespace Renci.SshNet.Security
             if (hostKeyAlgorithmName is null)
             {
                 throw new SshNoMatchingHostKeyAlgorithmException(
-                    $"No matching host key algorithm (server offers {string.Join(',', message.ServerHostKeyAlgorithms)})",
+                    $"No matching host key algorithm (server offers {ServerText.NameList(message.ServerHostKeyAlgorithms)})",
                     DisconnectReason.KeyExchangeFailed);
             }
 
@@ -128,7 +128,7 @@ namespace Renci.SshNet.Security
             if (clientEncryptionAlgorithmName is null)
             {
                 throw new SshConnectionException(
-                    $"No matching client encryption algorithm (server offers {string.Join(',', message.EncryptionAlgorithmsClientToServer)})",
+                    $"No matching client encryption algorithm (server offers {ServerText.NameList(message.EncryptionAlgorithmsClientToServer)})",
                     DisconnectReason.KeyExchangeFailed);
             }
 
@@ -155,7 +155,7 @@ namespace Renci.SshNet.Security
             if (serverDecryptionAlgorithmName is null)
             {
                 throw new SshConnectionException(
-                    $"No matching server encryption algorithm (server offers {string.Join(',', message.EncryptionAlgorithmsServerToClient)})",
+                    $"No matching server encryption algorithm (server offers {ServerText.NameList(message.EncryptionAlgorithmsServerToClient)})",
                     DisconnectReason.KeyExchangeFailed);
             }
 
@@ -184,7 +184,7 @@ namespace Renci.SshNet.Security
                 if (clientHmacAlgorithmName is null)
                 {
                     throw new SshConnectionException(
-                        $"No matching client MAC algorithm (server offers {string.Join(',', message.MacAlgorithmsClientToServer)})",
+                        $"No matching client MAC algorithm (server offers {ServerText.NameList(message.MacAlgorithmsClientToServer)})",
                         DisconnectReason.KeyExchangeFailed);
                 }
 
@@ -214,7 +214,7 @@ namespace Renci.SshNet.Security
                 if (serverHmacAlgorithmName is null)
                 {
                     throw new SshConnectionException(
-                        $"No matching server MAC algorithm (server offers {string.Join(',', message.MacAlgorithmsServerToClient)})",
+                        $"No matching server MAC algorithm (server offers {ServerText.NameList(message.MacAlgorithmsServerToClient)})",
                         DisconnectReason.KeyExchangeFailed);
                 }
 
@@ -242,7 +242,7 @@ namespace Renci.SshNet.Security
             if (compressionAlgorithmName is null)
             {
                 throw new SshConnectionException(
-                    $"No matching client compression algorithm (server offers {string.Join(',', message.CompressionAlgorithmsClientToServer)})",
+                    $"No matching client compression algorithm (server offers {ServerText.NameList(message.CompressionAlgorithmsClientToServer)})",
                     DisconnectReason.KeyExchangeFailed);
             }
 
@@ -269,7 +269,7 @@ namespace Renci.SshNet.Security
             if (decompressionAlgorithmName is null)
             {
                 throw new SshConnectionException(
-                    $"No matching server compression algorithm (server offers {string.Join(',', message.CompressionAlgorithmsServerToClient)})",
+                    $"No matching server compression algorithm (server offers {ServerText.NameList(message.CompressionAlgorithmsServerToClient)})",
                     DisconnectReason.KeyExchangeFailed);
             }
 

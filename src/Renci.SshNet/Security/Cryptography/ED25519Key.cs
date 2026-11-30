@@ -85,7 +85,7 @@ namespace Renci.SshNet.Security
 
             if (publicKeyData.Name != "ssh-ed25519" || publicKeyData.Keys.Length != 1)
             {
-                throw new ArgumentException($"Invalid Ed25519 public key data ({publicKeyData.Name}, {publicKeyData.Keys.Length}).", nameof(publicKeyData));
+                throw new ArgumentException($"Invalid Ed25519 public key data ({ServerText.Name(publicKeyData.Name)}, {publicKeyData.Keys.Length}).", nameof(publicKeyData));
             }
 
             PublicKey = publicKeyData.Keys[0].ToByteArray(isBigEndian: true).TrimLeadingZeros().Pad(Ed25519.PublicKeySize);

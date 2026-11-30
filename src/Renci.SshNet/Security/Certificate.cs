@@ -356,7 +356,7 @@ namespace Renci.SshNet.Security
                         keyData = new SshKeyData("ssh-ed25519", LoadPublicKeys(1));
                         return new ED25519Key(keyData);
                     default:
-                        throw new NotSupportedException($"Certificate type '{Name}'.");
+                        throw new NotSupportedException($"Certificate type '{ServerText.Name(Name)}'.");
                 }
 
                 BigInteger[] LoadPublicKeys(int numPublicKeyFields)
@@ -385,7 +385,7 @@ namespace Renci.SshNet.Security
                     // Each critical option and each extension may appear only once in a certificate (PROTOCOL.certkeys).
                     if (result.ContainsKey(extensionName))
                     {
-                        throw new SshException($"The certificate has more than one {kind} named '{extensionName}'.");
+                        throw new SshException($"The certificate has more than one {kind} named '{ServerText.Name(extensionName)}'.");
                     }
 
                     result.Add(extensionName, extensionData);

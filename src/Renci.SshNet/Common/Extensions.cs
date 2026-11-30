@@ -51,7 +51,7 @@ namespace Renci.SshNet.Common
                 case "ssh-connection":
                     return ServiceName.Connection;
                 default:
-                    throw new NotSupportedException(string.Format("Service name '{0}' is not supported.", sshServiceName));
+                    throw new NotSupportedException(string.Format("Service name '{0}' is not supported.", ServerText.Name(sshServiceName)));
             }
         }
 

@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Globalization;
 
+using Renci.SshNet.Common;
+
 namespace Renci.SshNet.Messages.Connection
 {
     /// <summary>
@@ -142,7 +144,7 @@ namespace Renci.SshNet.Messages.Connection
                     Info = new ForwardedTcpipChannelInfo(_infoBytes);
                     break;
                 default:
-                    throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, "Channel type '{0}' is not supported.", channelName));
+                    throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, "Channel type '{0}' is not supported.", ServerText.Name(channelName)));
             }
         }
 

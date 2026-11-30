@@ -285,7 +285,7 @@ namespace Renci.SshNet.Common
 
                 if (result.ContainsKey(extensionName))
                 {
-                    throw new SshException($"The extension '{extensionName}' appears more than once.");
+                    throw new SshException($"The extension '{ServerText.Name(extensionName)}' appears more than once.");
                 }
 
                 result.Add(extensionName, extensionData);

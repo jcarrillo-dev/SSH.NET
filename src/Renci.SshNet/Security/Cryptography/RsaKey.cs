@@ -143,7 +143,7 @@ namespace Renci.SshNet.Security
 
             if (publicKeyData.Name != "ssh-rsa" || publicKeyData.Keys.Length != 2)
             {
-                throw new ArgumentException($"Invalid RSA public key data. ({publicKeyData.Name}, {publicKeyData.Keys.Length}).", nameof(publicKeyData));
+                throw new ArgumentException($"Invalid RSA public key data. ({ServerText.Name(publicKeyData.Name)}, {publicKeyData.Keys.Length}).", nameof(publicKeyData));
             }
 
             Exponent = publicKeyData.Keys[0];

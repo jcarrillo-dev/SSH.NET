@@ -837,7 +837,7 @@ namespace Renci.SshNet.Sftp
 
                     if (extensions.ContainsKey(extensionName))
                     {
-                        throw new SshException(string.Format(CultureInfo.InvariantCulture, "The extended attribute '{0}' appears more than once.", extensionName));
+                        throw new SshException(string.Format(CultureInfo.InvariantCulture, "The extended attribute '{0}' appears more than once.", ServerText.Name(extensionName)));
                     }
 
                     extensions.Add(extensionName, extensionData);

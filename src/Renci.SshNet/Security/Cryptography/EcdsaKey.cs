@@ -192,7 +192,7 @@ namespace Renci.SshNet.Security
 
             if (!publicKeyData.Name.StartsWith("ecdsa-sha2-", StringComparison.Ordinal) || publicKeyData.Keys.Length != 2)
             {
-                throw new ArgumentException($"Invalid ECDSA public key data. ({publicKeyData.Name}, {publicKeyData.Keys.Length}).", nameof(publicKeyData));
+                throw new ArgumentException($"Invalid ECDSA public key data. ({ServerText.Name(publicKeyData.Name)}, {publicKeyData.Keys.Length}).", nameof(publicKeyData));
             }
 
             var curve_s = Encoding.ASCII.GetString(publicKeyData.Keys[0].ToByteArray(isBigEndian: true));
@@ -321,7 +321,7 @@ namespace Renci.SshNet.Security
                 return ECDSA_P521_OID_VALUE;
             }
 
-            throw new SshException("Unexpected Curve: " + curve);
+            throw new SshException("Unexpected Curve: " + ServerText.Name(curve));
         }
 
         /// <summary>

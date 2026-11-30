@@ -681,7 +681,7 @@ namespace Renci.SshNet
 
                 if (!(serverIdentification.ProtocolVersion.Equals("2.0") || serverIdentification.ProtocolVersion.Equals("1.99")))
                 {
-                    throw new SshConnectionException(string.Format(CultureInfo.CurrentCulture, "Server version '{0}' is not supported.", serverIdentification.ProtocolVersion),
+                    throw new SshConnectionException(string.Format(CultureInfo.CurrentCulture, "Server version '{0}' is not supported.", ServerText.Name(serverIdentification.ProtocolVersion)),
                                                         DisconnectReason.ProtocolVersionNotSupported);
                 }
 
@@ -1712,7 +1712,7 @@ namespace Renci.SshNet
             // set below
             _isDisconnecting = true;
 
-            _exception = new SshConnectionException(string.Format(CultureInfo.InvariantCulture, "The connection was closed by the server: {0} ({1}).", message.Description, message.ReasonCode), message.ReasonCode);
+            _exception = new SshConnectionException(string.Format(CultureInfo.InvariantCulture, "The connection was closed by the server: {0} ({1}).", ServerText.Text(message.Description), message.ReasonCode), message.ReasonCode);
             _ = _exceptionWaitHandle.Set();
 
             DisconnectReceived?.Invoke(this, new MessageEventArgs<DisconnectMessage>(message));
