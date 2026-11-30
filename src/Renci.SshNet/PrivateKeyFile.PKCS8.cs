@@ -45,6 +45,12 @@ namespace Renci.SshNet
                 PrivateKeyInfo privateKeyInfo;
                 if (_encrypted)
                 {
+                    // As the other formats: who reads the file can tell that it needs a pass phrase from any other failure.
+                    if (_passPhrase is null || _passPhrase.Length == 0)
+                    {
+                        throw new SshPassPhraseNullOrEmptyException("Private key is encrypted but passphrase is empty.");
+                    }
+
                     var encryptedPrivateKeyInfo = EncryptedPrivateKeyInfo.GetInstance(_data);
 
                     // BouncyCastle takes the pass phrase as characters, and what it derives and decrypts stays in its
