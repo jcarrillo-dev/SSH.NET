@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 
@@ -97,6 +98,33 @@ namespace Renci.SshNet.Tests.Classes.Sftp
             lock (errors)
             {
                 Assert.IsEmpty(errors, $"The session raised an error for the version that arrived while it was disposed: {string.Join("; ", errors)}");
+            }
+        }
+
+        [TestMethod]
+        public void VersionResponse_ArrivesWhenItsHandleWasDisposed_IsNotAnError()
+        {
+            // The disposal, on another thread, disposed the handle that the version sets, right after the thread that reads
+            // the answer read it.
+            var errors = new List<Exception>();
+            var factory = new DisposingFactory(() => ((EventWaitHandle)typeof(SftpSession).GetField("_sftpVersionConfirmed", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(_sftpSession)).Dispose());
+
+            _sftpSession = new SftpSession(_sessionMock.Object, 5000, Encoding.UTF8, factory);
+            _sftpSession.ErrorOccurred += (sender, e) =>
+            {
+                lock (errors)
+                {
+                    errors.Add(e.Exception);
+                }
+            };
+            ServeTheConnection();
+
+            _ = Assert.ThrowsExactly<ObjectDisposedException>(_sftpSession.Connect);
+
+            Assert.IsTrue(factory.HasDisposed, "The answer of the version was not read.");
+            lock (errors)
+            {
+                Assert.IsEmpty(errors, $"The session raised an error for the version whose handle was disposed: {string.Join("; ", errors)}");
             }
         }
 
