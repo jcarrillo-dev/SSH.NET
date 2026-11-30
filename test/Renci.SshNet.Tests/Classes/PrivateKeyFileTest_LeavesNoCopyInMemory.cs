@@ -1,5 +1,6 @@
 #if NET
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 
@@ -23,6 +24,12 @@ namespace Renci.SshNet.Tests.Classes
     /// for each import, also after it is disposed); the decryption that the readers of RSA files share is checked with
     /// <see cref="Security.Cryptography.CipherTest_DecryptLeavesNoCopyInMemory"/>. PKCS#8 files are left out too:
     /// BouncyCastle decodes them into objects of its own.
+    /// <para>
+    /// What is counted is what one more reading adds (other tests may have left keys of the same file without disposing
+    /// them), and the first reading, which gives what to look for, may leave a copy in a buffer that the readers or the
+    /// ciphers reuse: the next reading would write the same bytes over it and add nothing. So the other files are read
+    /// in between, and the buffer holds another key when the copies are counted.
+    /// </para>
     /// </remarks>
     [TestClass]
     public class PrivateKeyFileTest_LeavesNoCopyInMemory : TestBase
@@ -31,21 +38,33 @@ namespace Renci.SshNet.Tests.Classes
         // leading zeros may be shorter than 32 bytes).
         private const int PatternLength = 24;
 
+        // The files of the test: each one is checked, and before that the others are read (see the remarks).
+        public static IEnumerable<object[]> KeyFiles
+        {
+            get
+            {
+                return
+                [
+                    ["Key.OPENSSH.ED25519.txt", null],
+                    ["Key.OPENSSH.ED25519.Encrypted.Aes.256.CTR.txt", "12345"],
+                    ["Key.OPENSSH.ED25519.Encrypted.Aes.128.CBC.txt", "12345"],
+                    ["Key.OPENSSH.ED25519.Encrypted.Aes.128.GCM.txt", "12345"],
+                    ["Key.OPENSSH.ED25519.Encrypted.3Des.CBC.txt", "12345"],
+                    ["Key.OPENSSH.ED25519.Encrypted.ChaCha20.Poly1305.txt", "12345"],
+                    ["Key.OPENSSH.ECDSA.Encrypted.txt", "12345"],
+                    ["Key.OPENSSH.ECDSA521.Encrypted.Aes.192.CBC.txt", "12345"],
+                    ["Key.ECDSA.txt", null],
+                    ["Key.ECDSA.Encrypted.txt", "12345"],
+                    ["Key.ECDSA384.Encrypted.txt", "12345"],
+                    ["Key.PuTTY2.Ed25519.Encrypted.12345.ppk", "12345"],
+                    ["Key.PuTTY3.Ed25519.ppk", null],
+                    ["Key.PuTTY3.ECDSA.Encrypted.Argon2id.12345.ppk", "12345"],
+                ];
+            }
+        }
+
         [TestMethod]
-        [DataRow("Key.OPENSSH.ED25519.txt", null)]
-        [DataRow("Key.OPENSSH.ED25519.Encrypted.Aes.256.CTR.txt", "12345")]
-        [DataRow("Key.OPENSSH.ED25519.Encrypted.Aes.128.CBC.txt", "12345")]
-        [DataRow("Key.OPENSSH.ED25519.Encrypted.Aes.128.GCM.txt", "12345")]
-        [DataRow("Key.OPENSSH.ED25519.Encrypted.3Des.CBC.txt", "12345")]
-        [DataRow("Key.OPENSSH.ED25519.Encrypted.ChaCha20.Poly1305.txt", "12345")]
-        [DataRow("Key.OPENSSH.ECDSA.Encrypted.txt", "12345")]
-        [DataRow("Key.OPENSSH.ECDSA521.Encrypted.Aes.192.CBC.txt", "12345")]
-        [DataRow("Key.ECDSA.txt", null)]
-        [DataRow("Key.ECDSA.Encrypted.txt", "12345")]
-        [DataRow("Key.ECDSA384.Encrypted.txt", "12345")]
-        [DataRow("Key.PuTTY2.Ed25519.Encrypted.12345.ppk", "12345")]
-        [DataRow("Key.PuTTY3.Ed25519.ppk", null)]
-        [DataRow("Key.PuTTY3.ECDSA.Encrypted.Argon2id.12345.ppk", "12345")]
+        [DynamicData(nameof(KeyFiles))]
         public void OpenAndDispose_LeavesNoCopyOfThePrivatePart(string name, string passPhrase)
         {
             ProcessMemory.SkipUnlessLinux();
@@ -54,16 +73,24 @@ namespace Renci.SshNet.Tests.Classes
             int before;
             int after;
 
+            var masked = OpenAndDispose(file, passPhrase);
+
+            // In a PuTTY version 2 file, also the key that the pass phrase derives (the first hash of the key
+            // derivation): it decrypts the file, and only the pass phrase is needed to compute it.
+            var maskedDerivedKey = name.StartsWith("Key.PuTTY2.", StringComparison.Ordinal) && passPhrase is not null ? MaskedPuTTY2DerivedKey(passPhrase) : null;
+
+            // A buffer that a reader or a cipher reuses gets the key of another file (see the remarks).
+            foreach (var other in KeyFiles)
+            {
+                var otherName = (string)other[0];
+                if (otherName != name)
+                {
+                    _ = OpenAndDispose(ReadAll(otherName), (string)other[1]);
+                }
+            }
+
             using (PinnedArrayAssert.NoCollections())
             {
-                // Other tests may have left keys of the same file without disposing them, with their private part: what is
-                // counted is what one more reading adds.
-                var masked = OpenAndDispose(file, passPhrase);
-
-                // In a PuTTY version 2 file, also the key that the pass phrase derives (the first hash of the key
-                // derivation): it decrypts the file, and only the pass phrase is needed to compute it.
-                var maskedDerivedKey = name.StartsWith("Key.PuTTY2.", StringComparison.Ordinal) && passPhrase is not null ? MaskedPuTTY2DerivedKey(passPhrase) : null;
-
                 before = Count(masked, maskedDerivedKey);
                 _ = OpenAndDispose(file, passPhrase);
                 after = Count(masked, maskedDerivedKey);
