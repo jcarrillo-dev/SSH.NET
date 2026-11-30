@@ -1,7 +1,9 @@
 ﻿#nullable enable
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 
 using Renci.SshNet.Security.Cryptography;
 
@@ -112,11 +114,19 @@ namespace Renci.SshNet.Security
         /// <returns>
         /// <see langword="true"/> if <paramref name="signatureBlob"/> is the result of signing
         /// <paramref name="data"/> with the corresponding private key to <see cref="Certificate"/>,
-        /// and <see cref="Certificate"/> is valid with respect to its validity period and to its
-        /// signature therein as signed by the certificate authority.
+        /// and <see cref="Certificate"/> is valid as the certificate of a host: a host certificate
+        /// without critical options, within its validity period (its "valid before" time excluded), and
+        /// with its signature therein as signed by a certificate authority whose key is not a certificate.
         /// </returns>
         internal override bool VerifySignatureBlob(byte[] data, byte[] signatureBlob)
         {
+            // PROTOCOL.certkeys: the certificate of the key of a host is a host certificate, and no critical option is
+            // defined for host certificates (one that is not recognised must make the certificate be refused).
+            if (Certificate.Type != Certificate.CertificateType.Host || Certificate.CriticalOptions.Count != 0)
+            {
+                return false;
+            }
+
             // Validate the session signature against the public key as normal.
 
             if (!base.VerifySignatureBlob(data, signatureBlob))
@@ -124,11 +134,11 @@ namespace Renci.SshNet.Security
                 return false;
             }
 
-            // Validate the validity period of the certificate.
+            // Validate the validity period of the certificate: valid after <= current time < valid before.
 
             var unixNow = (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-            if (unixNow < Certificate.ValidAfterUnixSeconds || unixNow > Certificate.ValidBeforeUnixSeconds)
+            if (unixNow < Certificate.ValidAfterUnixSeconds || unixNow >= Certificate.ValidBeforeUnixSeconds)
             {
                 return false;
             }
@@ -145,8 +155,35 @@ namespace Renci.SshNet.Security
                     $"Use a constructor which passes key algorithms.");
             }
 
+            // "Chained" certificates, where the key of the certificate authority is a certificate itself, are not
+            // supported (PROTOCOL.certkeys): neither its key nor its signature may be of a certificate type, which would
+            // verify the key of the authority as one more certificate.
+            if (IsCertificateType(KeyTypeOf(Certificate.CertificateAuthorityKey)) || IsCertificateType(certSignatureData.AlgorithmName))
+            {
+                return false;
+            }
+
             return _keyAlgorithms.TryGetValue(certSignatureData.AlgorithmName, out var keyAlgFactory) &&
                 keyAlgFactory(Certificate.CertificateAuthorityKey).VerifySignatureBlob(Certificate.BytesForSignature, certSignatureData.Signature);
+        }
+
+        // The certificate types of OpenSSH are named <key type>-cert-v01@openssh.com (v00 before).
+        private static bool IsCertificateType(string? name)
+        {
+            return name is not null && name.Contains("-cert-", StringComparison.Ordinal);
+        }
+
+        // The type of an encoded public key: its first string. Null if it is not there; the verification of the
+        // signature fails then.
+        private static string? KeyTypeOf(byte[] publicKey)
+        {
+            if (publicKey.Length < 4)
+            {
+                return null;
+            }
+
+            var length = BinaryPrimitives.ReadUInt32BigEndian(publicKey);
+            return length <= (uint)(publicKey.Length - 4) ? Encoding.ASCII.GetString(publicKey, 4, (int)length) : null;
         }
     }
 }
