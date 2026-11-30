@@ -36,6 +36,9 @@ namespace Renci.SshNet
         private ConnectionInfo _connectionInfo;
         private bool _isDisposed;
 
+        // 1 once Dispose() was called: see Dispose().
+        private int _disposeStarted;
+
         /// <summary>
         /// Gets the current session.
         /// </summary>
@@ -461,6 +464,14 @@ namespace Renci.SshNet
         /// </summary>
         public void Dispose()
         {
+            // Once, also when several threads dispose the client at the same time: a second one would find the client half
+            // disposed (its Disconnect fails with ObjectDisposedException once the first marks it disposed) and dispose it
+            // again. The second does not wait for the first.
+            if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
+            {
+                return;
+            }
+
             Dispose(disposing: true);
             GC.SuppressFinalize(this);
         }
