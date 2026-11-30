@@ -100,7 +100,7 @@ namespace Renci.SshNet.Security
 
             if (hostKeyAlgorithmName is null)
             {
-                throw new SshConnectionException(
+                throw new SshNoMatchingHostKeyAlgorithmException(
                     $"No matching host key algorithm (server offers {string.Join(',', message.ServerHostKeyAlgorithms)})",
                     DisconnectReason.KeyExchangeFailed);
             }
@@ -284,7 +284,7 @@ namespace Renci.SshNet.Security
         {
             if (!ValidateExchangeHash())
             {
-                throw new SshConnectionException("Host key could not be verified.", DisconnectReason.KeyExchangeFailed);
+                throw new SshHostKeyNotVerifiedException("Host key could not be verified.", DisconnectReason.KeyExchangeFailed);
             }
 
             SendMessage(new NewKeysMessage());
