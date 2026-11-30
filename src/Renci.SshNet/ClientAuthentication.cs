@@ -105,7 +105,7 @@ namespace Renci.SshNet
             {
                 authenticationException = new SshAuthenticationException(string.Format(CultureInfo.InvariantCulture,
                                                                                        "No suitable authentication method found to complete authentication ({0}).",
-                                                                                       string.Join(',', allowedAuthenticationMethods)));
+                                                                                       ServerText.NameList(allowedAuthenticationMethods)));
                 return false;
             }
 
