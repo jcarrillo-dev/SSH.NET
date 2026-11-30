@@ -272,19 +272,17 @@ namespace Renci.SshNet.Tests.Classes.Security
         [TestMethod]
         public void CertificateBadCASignature_VerifySignatureReturnsFalse()
         {
-            // ssh-keygen -s Key.OPENSSH.ED25519.txt -I test Key.OPENSSH.ECDSA.txt
+            // A host certificate (the key of a host is what this verifies):
+            // ssh-keygen -s Key.OPENSSH.ED25519.txt -h -I test Key.OPENSSH.ECDSA.txt
             string goodCertString = "ecdsa-sha2-nistp256-cert-v01@openssh.com " +
                 "AAAAKGVjZHNhLXNoYTItbmlzdHAyNTYtY2VydC12MDFAb3BlbnNzaC5jb20AA" +
-                "AAg1vQFCYTYufJiCBFJBWc63sOGwnJ3BHQn4ig499dtB0AAAAAIbmlzdHAyNT" +
+                "AAgqjmL0209z2S8FDGryqko3h9A/LgiI/PMp/PD1ZGSU3QAAAAIbmlzdHAyNT" +
                 "YAAABBBI/dlNvfssW9KYrB67TcDmz9zBzDf7eMvUupAroP3b3FjUnYnpL3Utc" +
-                "4GkF/PiX7w2DuxaG70/+EX/CYHZBHKCsAAAAAAAAAAAAAAAEAAAAEdGVzdAAA" +
-                "AAAAAAAAAAAAAP//////////AAAAAAAAAIIAAAAVcGVybWl0LVgxMS1mb3J3Y" +
-                "XJkaW5nAAAAAAAAABdwZXJtaXQtYWdlbnQtZm9yd2FyZGluZwAAAAAAAAAWcG" +
-                "VybWl0LXBvcnQtZm9yd2FyZGluZwAAAAAAAAAKcGVybWl0LXB0eQAAAAAAAAA" +
-                "OcGVybWl0LXVzZXItcmMAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAg" +
-                "DQlmcNCvFBlw0At9lgbss8BbUxgQa9VbmeN7s6UwYyIAAABTAAAAC3NzaC1lZ" +
-                "DI1NTE5AAAAQA8+LXQ++nb1/gNEtURKt5Yo/geUc/+3+Bv3EPGno5JhxvekjJ" +
-                "PD7/nXcyxnY3zALlPQTxb19EVx5lz58BS96gg=";
+                "4GkF/PiX7w2DuxaG70/+EX/CYHZBHKCsAAAAAAAAAAAAAAAIAAAAEdGVzdAAA" +
+                "AAAAAAAAAAAAAP//////////AAAAAAAAAAAAAAAAAAAAMwAAAAtzc2gtZWQyN" +
+                "TUxOQAAACANCWZw0K8UGXDQC32WBuyzwFtTGBBr1VuZ43uzpTBjIgAAAFMAAA" +
+                "ALc3NoLWVkMjU1MTkAAABAaA3ZltZl5HZP8+cJLU0Lnt/KzB9RPBa9a7xxshm" +
+                "7e9xpQv9EQscr5/GP5fWviuQn5zP5ploJzyi4pSRq59MiCw==";
 
             char[] chars = goodCertString.ToCharArray();
             chars[chars.Length - 10] = 'a';
@@ -325,20 +323,18 @@ namespace Renci.SshNet.Tests.Classes.Security
         [TestMethod]
         public void CertificateValidityPeriodExpired_VerifySignatureReturnsFalse()
         {
-            // ssh-keygen -s Key.OPENSSH.ED25519.txt -I nolongervalid -V always:20240101 Key.OPENSSH.ECDSA.txt
+            // A host certificate (the key of a host is what this verifies), dated in UTC:
+            // TZ=UTC ssh-keygen -s Key.OPENSSH.ED25519.txt -h -I nolongervalid -V always:20240101 Key.OPENSSH.ECDSA.txt
             string certString = "ecdsa-sha2-nistp256-cert-v01@openssh.com " +
-                "AAAAKGVjZHNhLXNoYTItbmlzdHAyNTYtY2VydC12MDFAb3BlbnNzaC5jb" +
-                "20AAAAg5BUo6CqGzTDc0UgNcLUqna2bH3C69NZCzd9CrQ8apQUAAAAIbm" +
-                "lzdHAyNTYAAABBBI/dlNvfssW9KYrB67TcDmz9zBzDf7eMvUupAroP3b3" +
-                "FjUnYnpL3Utc4GkF/PiX7w2DuxaG70/+EX/CYHZBHKCsAAAAAAAAAAAAA" +
-                "AAEAAAANbm9sb25nZXJ2YWxpZAAAAAAAAAAAAAAAAAAAAABlkgCAAAAAA" +
-                "AAAAIIAAAAVcGVybWl0LVgxMS1mb3J3YXJkaW5nAAAAAAAAABdwZXJtaX" +
-                "QtYWdlbnQtZm9yd2FyZGluZwAAAAAAAAAWcGVybWl0LXBvcnQtZm9yd2F" +
-                "yZGluZwAAAAAAAAAKcGVybWl0LXB0eQAAAAAAAAAOcGVybWl0LXVzZXIt" +
-                "cmMAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAgDQlmcNCvFBlw0" +
-                "At9lgbss8BbUxgQa9VbmeN7s6UwYyIAAABTAAAAC3NzaC1lZDI1NTE5AA" +
-                "AAQMonLi0J282GmuMVyHGKS/PRoLpdj5GgmR0wrIkExRRCzKZaycLfPDL" +
-                "+CGMa2jsH2QhFhTCG5AtKWVQbkqdHVAY= (null)";
+                "AAAAKGVjZHNhLXNoYTItbmlzdHAyNTYtY2VydC12MDFAb3BlbnNzaC5jb2" +
+                "0AAAAggNGvsp2sTVVIZeHQ3f585IsxaJYGLB3bnF/6w9C4lWYAAAAIbmlz" +
+                "dHAyNTYAAABBBI/dlNvfssW9KYrB67TcDmz9zBzDf7eMvUupAroP3b3FjU" +
+                "nYnpL3Utc4GkF/PiX7w2DuxaG70/+EX/CYHZBHKCsAAAAAAAAAAAAAAAIA" +
+                "AAANbm9sb25nZXJ2YWxpZAAAAAAAAAAAAAAAAAAAAABlkgCAAAAAAAAAAA" +
+                "AAAAAAAAAAMwAAAAtzc2gtZWQyNTUxOQAAACANCWZw0K8UGXDQC32WBuyz" +
+                "wFtTGBBr1VuZ43uzpTBjIgAAAFMAAAALc3NoLWVkMjU1MTkAAABAweeCCL" +
+                "QOwB3tTQyY95rJI5U/DVWIbsPzjbyXSXEsxySs0WFdt7vobDOZs7zlpC9Y" +
+                "Bc6uVxSe9Up2lO+bUFXDDQ== (null)";
 
             PrivateKeyFile pk;
 
@@ -367,10 +363,12 @@ namespace Renci.SshNet.Tests.Classes.Security
             Assert.IsFalse(certificateAlgorithm.VerifySignature(data, signature));
         }
 
+        // The key with a host certificate (the key of a host is what the certificate algorithm verifies):
+        // ssh-keygen -s Key.OPENSSH.ED25519.txt -h -I rsa-host-cert Key.OPENSSH.RSA.txt
         private static (RsaKey Key, Certificate Certificate) GetRsaKey()
         {
             using (Stream keyStream = GetData("Key.OPENSSH.RSA.txt"))
-            using (Stream certStream = GetData("Key.OPENSSH.RSA-cert.pub"))
+            using (Stream certStream = GetData("Key.OPENSSH.RSA-host-cert.pub"))
             {
                 var pkFile = new PrivateKeyFile(keyStream, null, certStream);
                 return (Key: (RsaKey)pkFile.Key, pkFile.Certificate);
