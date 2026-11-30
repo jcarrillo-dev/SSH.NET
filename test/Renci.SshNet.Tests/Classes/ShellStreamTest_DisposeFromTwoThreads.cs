@@ -23,9 +23,6 @@ namespace Renci.SshNet.Tests.Classes
     [TestClass]
     public class ShellStreamTest_DisposeFromTwoThreads
     {
-        // Long enough for a second dispose that does not wait for the clearing to return; one that waits never does.
-        private static readonly TimeSpan NotExpected = TimeSpan.FromMilliseconds(500);
-
         private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
 
         private readonly Encoding _encoding = Encoding.UTF8;
@@ -52,32 +49,41 @@ namespace Renci.SshNet.Tests.Classes
             var secret = _encoding.GetBytes("s3cr3t-password");
             shellStream.Write(secret, 0, secret.Length);
 
-            // The first dispose has marked the stream as disposed and waits for the write buffer, which this test holds:
-            // it stands for a first dispose that the scheduler stopped right there.
+            // The first dispose marks the stream as disposed and then waits for the write buffer, which this thread holds:
+            // it stands for a first dispose that the scheduler stopped right there. The second dispose runs on this
+            // thread, which can take the lock of the write buffer again (it is reentrant): if it waited for the first one,
+            // the test would not end; it returns, and the bytes must be cleared by then.
             var writeLock = (Lock)typeof(ShellStream).GetField("_writeLock", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(shellStream);
-            writeLock.Enter();
-            Thread first = null;
-            Thread second = null;
-            Exception failure = null;
-            bool? isClearWhenTheSecondReturned = null;
-            using var secondReturned = new ManualResetEventSlim();
+            Exception firstFailure = null;
+            var first = new Thread(() =>
+            {
+                try
+                {
+                    shellStream.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    firstFailure = ex;
+                }
+            });
+            bool isClearWhenTheSecondReturned;
 
+            writeLock.Enter();
             try
             {
-                first = new Thread(() => Run(shellStream.Dispose));
                 first.Start();
                 Assert.IsTrue(SpinWait.SpinUntil(() => IsDisposed(shellStream), Bound), "The first dispose did not mark the stream as disposed.");
 
-                second = new Thread(() =>
+                if (andClear)
                 {
-                    Run(andClear ? shellStream.DisposeAndClear : shellStream.Dispose);
-                    isClearWhenTheSecondReturned = IsWriteBufferClear(shellStream);
-                    secondReturned.Set();
-                });
-                second.Start();
+                    shellStream.DisposeAndClear();
+                }
+                else
+                {
+                    shellStream.Dispose();
+                }
 
-                // A second dispose that does not wait returns now, with the bytes still in the buffer.
-                _ = secondReturned.Wait(NotExpected);
+                isClearWhenTheSecondReturned = IsWriteBufferClear(shellStream);
             }
             finally
             {
@@ -85,21 +91,8 @@ namespace Renci.SshNet.Tests.Classes
             }
 
             Assert.IsTrue(first.Join(Bound), "The first dispose did not end.");
-            Assert.IsTrue(second.Join(Bound), "The second dispose did not end.");
-            Assert.IsNull(failure, $"A dispose failed: {failure}");
+            Assert.IsNull(firstFailure, $"The first dispose failed: {firstFailure}");
             Assert.IsTrue(isClearWhenTheSecondReturned, "The second dispose returned while the written bytes were still in the write buffer.");
-
-            void Run(Action dispose)
-            {
-                try
-                {
-                    dispose();
-                }
-                catch (Exception ex)
-                {
-                    failure = ex;
-                }
-            }
         }
 
         private static bool IsDisposed(ShellStream shellStream)
