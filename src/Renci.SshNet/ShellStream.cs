@@ -48,7 +48,9 @@ namespace Renci.SshNet
         // clears or discards them, and that Flush clears them when SendData returns.
         private bool _isFlushing;
 
-        private bool _disposed;
+        // Written under _sync, and read under _writeLock or without a lock (whether the stream can still be used): volatile,
+        // so that every read sees the last write.
+        private volatile bool _disposed;
 
         /// <summary>
         /// Occurs when data was received.
@@ -1068,36 +1070,43 @@ namespace Renci.SshNet
                 return;
             }
 
+            var isFirst = false;
+
             lock (_sync)
             {
-                if (_disposed)
+                if (!_disposed)
                 {
-                    return;
+                    isFirst = true;
+                    _disposed = true;
+
+                    // Do not dispose _session (we don't own it)
+                    _session.Disconnected -= Session_Disconnected;
+                    _session.ErrorOccured -= Session_ErrorOccurred;
+
+                    _channel.DataReceived -= Channel_DataReceived;
+                    _channel.Closed -= Channel_Closed;
+
+                    Monitor.PulseAll(_sync);
                 }
-
-                _disposed = true;
-
-                // Do not dispose _session (we don't own it)
-                _session.Disconnected -= Session_Disconnected;
-                _session.ErrorOccured -= Session_ErrorOccurred;
-
-                _channel.DataReceived -= Channel_DataReceived;
-                _channel.Closed -= Channel_Closed;
-
-                Monitor.PulseAll(_sync);
             }
 
             // Bytes written but not flushed are never sent now: they are cleared before the channel is closed, which waits
             // for the server (without a limit when ChannelCloseTimeout is infinite) and may fail. A Flush still sending on
             // another thread owns the bytes it sends until SendData returns (it fails when the channel closes, or when the
             // blocked send is interrupted) and clears them itself: they are not cleared or discarded under it, and its send
-            // is not waited for.
+            // is not waited for. A second dispose clears them too: it may run (the channel closes while the owner disposes
+            // the stream) before the first one gets here, and it does not return with them in the buffer.
             lock (_writeLock)
             {
                 if (!_isFlushing)
                 {
                     ClearWriteBuffer();
                 }
+            }
+
+            if (!isFirst)
+            {
+                return;
             }
 
             try
