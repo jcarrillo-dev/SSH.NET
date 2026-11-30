@@ -31,7 +31,10 @@ namespace Renci.SshNet
         private EventWaitHandle _sessionDisconnectedWaitHandle = new ManualResetEvent(initialState: false);
         private EventWaitHandle _channelClosedWaitHandle = new ManualResetEvent(initialState: false);
         private volatile bool _isChannelClosedByServer;
-        private bool _isDisposed;
+
+        // 1 from the start of Dispose: what another thread does with the session while it is disposed (closing the channel
+        // waits for the server) fails as on a disposed session, and only one Dispose runs.
+        private int _disposed;
 
         /// <inheritdoc/>
         public int OperationTimeout { get; set; }
@@ -56,9 +59,13 @@ namespace Renci.SshNet
         {
             get
             {
-                ObjectDisposedException.ThrowIf(_isDisposed, this);
+                ObjectDisposedException.ThrowIf(IsDisposed, this);
 
-                return _channel;
+                // Read once: Dispose, on another thread, takes it away after marking the session disposed.
+                var channel = Volatile.Read(ref _channel);
+                ObjectDisposedException.ThrowIf(channel is null && IsDisposed, this);
+
+                return channel;
             }
         }
 
@@ -70,7 +77,12 @@ namespace Renci.SshNet
         /// </value>
         public bool IsOpen
         {
-            get { return _channel is not null && _channel.IsOpen; }
+            get
+            {
+                // Read once: Dispose, on another thread, sets it to null meanwhile.
+                var channel = Volatile.Read(ref _channel);
+                return channel is not null && channel.IsOpen;
+            }
         }
 
         public ILoggerFactory SessionLoggerFactory
@@ -107,6 +119,11 @@ namespace Renci.SshNet
             get { return _isChannelClosedByServer; }
         }
 
+        private bool IsDisposed
+        {
+            get { return Volatile.Read(ref _disposed) != 0; }
+        }
+
         /// <summary>
         /// Connects the subsystem using a new SSH channel session.
         /// </summary>
@@ -116,30 +133,39 @@ namespace Renci.SshNet
         /// <exception cref="SshSubsystemRequestRejectedException">The server did not accept the request to start the subsystem.</exception>
         public void Connect()
         {
-            ObjectDisposedException.ThrowIf(_isDisposed, this);
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
 
             if (IsOpen)
             {
                 throw new InvalidOperationException("The session is already connected.");
             }
 
-            // reset waithandles in case we're reconnecting
-            _ = _errorOccurredWaitHandle.Reset();
-            _ = _sessionDisconnectedWaitHandle.Reset();
-            _ = _sessionDisconnectedWaitHandle.Reset();
-            _ = _channelClosedWaitHandle.Reset();
+            // reset waithandles in case we're reconnecting (read once: Dispose, on another thread, sets them to null)
+            var waitHandles = CreateWaitHandles();
+            _ = ((EventWaitHandle)waitHandles[0]).Reset();
+            _ = ((EventWaitHandle)waitHandles[1]).Reset();
+            _ = ((EventWaitHandle)waitHandles[2]).Reset();
             _isChannelClosedByServer = false;
 
             _session.ErrorOccured += Session_ErrorOccurred;
             _session.Disconnected += Session_Disconnected;
 
-            _channel = _session.CreateChannelSession();
-            _channel.DataReceived += Channel_DataReceived;
-            _channel.Exception += Channel_Exception;
-            _channel.Closed += Channel_Closed;
-            _channel.Open();
+            // Used through the local: Dispose, on another thread, takes the field away meanwhile.
+            var channel = _session.CreateChannelSession();
+            Volatile.Write(ref _channel, channel);
+            channel.DataReceived += Channel_DataReceived;
+            channel.Exception += Channel_Exception;
+            channel.Closed += Channel_Closed;
+            channel.Open();
 
-            if (!_channel.SendSubsystemRequest(_subsystemName))
+            if (IsDisposed)
+            {
+                // Disposed while the channel opened: nothing starts on it, and it is closed if Dispose did not find it.
+                Disconnect();
+                throw new ObjectDisposedException(GetType().FullName);
+            }
+
+            if (!channel.SendSubsystemRequest(_subsystemName))
             {
                 // close channel session
                 Disconnect();
@@ -160,10 +186,10 @@ namespace Renci.SshNet
         {
             UnsubscribeFromSessionEvents(_session);
 
-            var channel = _channel;
+            // Taken once, also when Dispose and Disconnect run at the same time.
+            var channel = Interlocked.Exchange(ref _channel, value: null);
             if (channel is not null)
             {
-                _channel = null;
                 channel.DataReceived -= Channel_DataReceived;
                 channel.Exception -= Channel_Exception;
                 channel.Closed -= Channel_Closed;
@@ -201,13 +227,15 @@ namespace Renci.SshNet
         /// <param name="count">The number of bytes to send.</param>
         public void SendData(byte[] data, int offset, int count)
         {
-            ObjectDisposedException.ThrowIf(_isDisposed, this);
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
 
             // Read once: Disconnect, from Dispose on another thread, sets it to null meanwhile.
-            var channel = _channel;
+            var channel = Volatile.Read(ref _channel);
 
             if (channel is null || !channel.IsOpen)
             {
+                ObjectDisposedException.ThrowIf(IsDisposed, this);
+
                 throw new InvalidOperationException("The session is not open.");
             }
 
@@ -235,7 +263,8 @@ namespace Renci.SshNet
 
             _logger.LogInformation(error, "Raised exception");
 
-            _ = _errorOccurredWaitHandle?.Set();
+            // Dispose, on another thread, may have disposed it after it was read.
+            _errorOccurredWaitHandle?.SetIgnoringObjectDisposed();
 
             SignalErrorOccurred(error);
         }
@@ -260,7 +289,9 @@ namespace Renci.SshNet
         private void Channel_Closed(object sender, ChannelEventArgs e)
         {
             _isChannelClosedByServer = true;
-            _ = _channelClosedWaitHandle?.Set();
+
+            // Dispose, on another thread, may have disposed it after it was read.
+            _channelClosedWaitHandle?.SetIgnoringObjectDisposed();
         }
 
         /// <summary>
@@ -433,7 +464,8 @@ namespace Renci.SshNet
 
         private void Session_Disconnected(object sender, EventArgs e)
         {
-            _ = _sessionDisconnectedWaitHandle?.Set();
+            // Dispose, on another thread, may have disposed it after it was read.
+            _sessionDisconnectedWaitHandle?.SetIgnoringObjectDisposed();
 
             SignalDisconnected();
         }
@@ -481,15 +513,19 @@ namespace Renci.SshNet
         /// <param name="disposing"><see langword="true"/> to release both managed and unmanaged resources; <see langword="false"/> to release only unmanaged resources.</param>
         protected virtual void Dispose(bool disposing)
         {
-            if (_isDisposed)
+            // Marked first, and once: see _disposed.
+            if (!disposing || Interlocked.Exchange(ref _disposed, 1) != 0)
             {
                 return;
             }
 
-            if (disposing)
+            try
             {
                 Disconnect();
-
+            }
+            finally
+            {
+                // Also when closing the channel failed: the session is disposed all the same.
                 var errorOccurredWaitHandle = _errorOccurredWaitHandle;
                 if (errorOccurredWaitHandle != null)
                 {
@@ -510,8 +546,6 @@ namespace Renci.SshNet
                     _channelClosedWaitHandle = null;
                     channelClosedWaitHandle.Dispose();
                 }
-
-                _isDisposed = true;
             }
         }
     }

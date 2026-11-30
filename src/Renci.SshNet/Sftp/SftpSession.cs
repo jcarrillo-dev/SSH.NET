@@ -336,7 +336,8 @@ namespace Renci.SshNet.Sftp
                     ProtocolVersion = versionResponse.Version;
                     _supportedExtensions = versionResponse.Extensions;
 
-                    _ = _sftpVersionConfirmed.Set();
+                    // Dispose, on another thread, takes it away (or disposes it) meanwhile: the version is not wanted then.
+                    _sftpVersionConfirmed?.SetIgnoringObjectDisposed();
                 }
                 else
                 {
