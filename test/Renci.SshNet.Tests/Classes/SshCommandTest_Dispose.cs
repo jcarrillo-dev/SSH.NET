@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -18,6 +19,8 @@ namespace Renci.SshNet.Tests.Classes
     [TestClass]
     public class SshCommandTest_Dispose : TestBase
     {
+        private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
+
         private Mock<ISession> _sessionMock;
         private Mock<IChannelSession> _channelSessionMock;
         private string _commandText;
@@ -70,13 +73,13 @@ namespace Renci.SshNet.Tests.Classes
         [TestMethod]
         public void OutputStreamShouldHaveBeenDisposed()
         {
-            Assert.AreEqual(-1, _outputStream.ReadByte());
+            Assert.AreEqual(-1, ReadByteOfDisposed(_outputStream));
         }
 
         [TestMethod]
         public void ExtendedOutputStreamShouldHaveBeenDisposed()
         {
-            Assert.AreEqual(-1, _extendedOutputStream.ReadByte());
+            Assert.AreEqual(-1, ReadByteOfDisposed(_extendedOutputStream));
         }
 
         [TestMethod]
@@ -95,6 +98,19 @@ namespace Renci.SshNet.Tests.Classes
         public void InvokingDisposeAgainShouldNotRaiseAnException()
         {
             _sshCommand.Dispose();
+        }
+
+        // A stream that was not disposed waits for data that never comes: the test fails then, instead of waiting forever.
+        private static int ReadByteOfDisposed(Stream stream)
+        {
+            var read = Task.Run(stream.ReadByte);
+            if (!read.Wait(Bound))
+            {
+                stream.Dispose();
+                Assert.Fail("The stream was not disposed: a read waits for data.");
+            }
+
+            return read.Result;
         }
     }
 }
