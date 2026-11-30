@@ -156,9 +156,9 @@ namespace Renci.SshNet.Security
             }
 
             // "Chained" certificates, where the key of the certificate authority is a certificate itself, are not
-            // supported (PROTOCOL.certkeys): neither its key nor its signature may be of a certificate type, which would
-            // verify the key of the authority as one more certificate.
-            if (IsCertificateType(KeyTypeOf(Certificate.CertificateAuthorityKey)) || IsCertificateType(certSignatureData.AlgorithmName))
+            // supported (PROTOCOL.certkeys). A signature that names a certificate type then needs a key of that type, which
+            // is refused here; with a key of another type, reading the key as a certificate fails.
+            if (IsCertificateType(KeyTypeOf(Certificate.CertificateAuthorityKey)))
             {
                 return false;
             }
@@ -168,9 +168,9 @@ namespace Renci.SshNet.Security
         }
 
         // The certificate types of OpenSSH are named <key type>-cert-v01@openssh.com (v00 before).
-        private static bool IsCertificateType(string? name)
+        private static bool IsCertificateType(string? keyType)
         {
-            return name is not null && name.Contains("-cert-", StringComparison.Ordinal);
+            return keyType is not null && keyType.Contains("-cert-", StringComparison.Ordinal);
         }
 
         // The type of an encoded public key: its first string. Null if it is not there; the verification of the
