@@ -202,6 +202,25 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestMethod]
+        public void Authenticate_NoSuitableMethod_EscapesTheMethodsThatTheServerAllows()
+        {
+            var session = new Mock<ISession>();
+            session.Setup(p => p.SessionLoggerFactory).Returns(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+            var none = new Mock<IAuthenticationMethod>();
+            none.Setup(p => p.Authenticate(session.Object)).Returns(AuthenticationResult.Failure);
+            none.Setup(p => p.AllowedAuthentications).Returns([Hostile, "z-other"]);
+            var publicKey = new Mock<IAuthenticationMethod>();
+            publicKey.Setup(p => p.Name).Returns("publickey");
+            var connectionInfo = new Mock<IConnectionInfoInternal>();
+            connectionInfo.Setup(p => p.CreateNoneAuthenticationMethod()).Returns(none.Object);
+            connectionInfo.Setup(p => p.AuthenticationMethods).Returns([publicKey.Object]);
+
+            var ex = Assert.ThrowsExactly<SshAuthenticationException>(() => new ClientAuthentication(1).Authenticate(connectionInfo.Object, session.Object));
+
+            Assert.AreEqual($"No suitable authentication method found to complete authentication ({EscapedName},z-other).", ex.Message);
+        }
+
+        [TestMethod]
         public void ServiceName_Unknown_EscapesIt()
         {
             var ex = Assert.ThrowsExactly<NotSupportedException>(() => Encoding.ASCII.GetBytes(Hostile).ToServiceName());
