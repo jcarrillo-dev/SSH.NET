@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -528,7 +529,7 @@ namespace Renci.SshNet.Tests.Classes
             shellStream.DisposeAndClear();
 
             Assert.AreEqual(0, NonZeroBytesOfReadBuffer(shellStream).Length, "The unread bytes are still in the read buffer.");
-            Assert.AreEqual(0, shellStream.Read(new byte[16], 0, 16));
+            Assert.AreEqual(0, ReadOfDisposed(shellStream));
             _channelSessionMock.Verify(p => p.Dispose(), Times.Once);
         }
 
@@ -622,6 +623,19 @@ namespace Renci.SshNet.Tests.Classes
         private static System.Net.ArrayBuffer ReadBuffer(ShellStream shellStream)
         {
             return (System.Net.ArrayBuffer)typeof(ShellStream).GetField("_readBuffer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(shellStream);
+        }
+
+        // A stream that was not disposed waits for data that never comes: the test fails then, instead of waiting forever.
+        private static int ReadOfDisposed(ShellStream shellStream)
+        {
+            var read = Task.Run(() => shellStream.Read(new byte[16], 0, 16));
+            if (!read.Wait(TimeSpan.FromSeconds(10)))
+            {
+                shellStream.Dispose();
+                Assert.Fail("The stream was not disposed: a read waits for data.");
+            }
+
+            return read.Result;
         }
 
         private static byte[] NonZeroBytesOfReadBuffer(ShellStream shellStream)

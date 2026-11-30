@@ -196,7 +196,7 @@ namespace Renci.SshNet.Tests.Classes.Common
 
             // The stream stays usable: there is nothing left to read, and a second call returns nothing twice.
             Assert.AreEqual(0, stream.Length);
-            Assert.AreEqual(0, stream.Read(new byte[16], 0, 16));
+            Assert.AreEqual(0, ReadOfDisposed(stream));
 
             stream.DisposeAndClear();
 
@@ -207,6 +207,19 @@ namespace Renci.SshNet.Tests.Classes.Common
 
             PinnedArrayPool.Return(another);
             PinnedArrayPool.Return(rentedAgain);
+        }
+
+        // A stream that was not disposed waits for data that never comes: the test fails then, instead of waiting forever.
+        private static int ReadOfDisposed(PipeStream stream)
+        {
+            var read = Task.Run(() => stream.Read(new byte[16], 0, 16));
+            if (!read.Wait(TimeSpan.FromSeconds(10)))
+            {
+                stream.Dispose();
+                Assert.Fail("The stream was not disposed: a read waits for data.");
+            }
+
+            return read.Result;
         }
 
         [TestMethod]
