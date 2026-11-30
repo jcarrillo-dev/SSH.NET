@@ -834,6 +834,12 @@ namespace Renci.SshNet.Sftp
                 {
                     var extensionName = stream.ReadString(Encoding.UTF8);
                     var extensionData = stream.ReadString(Encoding.UTF8);
+
+                    if (extensions.ContainsKey(extensionName))
+                    {
+                        throw new SshException(string.Format(CultureInfo.InvariantCulture, "The extended attribute '{0}' appears more than once.", extensionName));
+                    }
+
                     extensions.Add(extensionName, extensionData);
                 }
             }

@@ -282,6 +282,12 @@ namespace Renci.SshNet.Common
             {
                 var extensionName = ReadString(Ascii);
                 var extensionData = ReadString(Ascii);
+
+                if (result.ContainsKey(extensionName))
+                {
+                    throw new SshException($"The extension '{extensionName}' appears more than once.");
+                }
+
                 result.Add(extensionName, extensionData);
             }
 

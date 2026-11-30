@@ -330,8 +330,8 @@ namespace Renci.SshNet.Security
                 ValidPrincipals = ReadValidPrincipals(ReadBinary());
                 ValidAfter = ReadUInt64();
                 ValidBefore = ReadUInt64();
-                CriticalOptions = ReadExtensionPair(ReadBinary());
-                Extensions = ReadExtensionPair(ReadBinary());
+                CriticalOptions = ReadExtensionPair(ReadBinary(), "critical option");
+                Extensions = ReadExtensionPair(ReadBinary(), "extension");
                 _ = ReadBinary(); // Unused reserved field
                 SignatureKey = ReadBinary();
 
@@ -372,7 +372,7 @@ namespace Renci.SshNet.Security
                 }
             }
 
-            private static Dictionary<string, string> ReadExtensionPair(byte[] data)
+            private static Dictionary<string, string> ReadExtensionPair(byte[] data, string kind)
             {
                 var result = new Dictionary<string, string>();
                 using var reader = new SshDataStream(data);
@@ -381,6 +381,13 @@ namespace Renci.SshNet.Security
                 {
                     var extensionName = reader.ReadString();
                     var extensionData = reader.ReadString();
+
+                    // Each critical option and each extension may appear only once in a certificate (PROTOCOL.certkeys).
+                    if (result.ContainsKey(extensionName))
+                    {
+                        throw new SshException($"The certificate has more than one {kind} named '{extensionName}'.");
+                    }
+
                     result.Add(extensionName, extensionData);
                 }
 
