@@ -34,7 +34,10 @@ namespace Renci.SshNet
         private TimeSpan _keepAliveInterval;
         private Timer? _keepAliveTimer;
         private ConnectionInfo _connectionInfo;
-        private bool _isDisposed;
+
+        // Written at the end of Dispose(true), and read by CheckDisposed on any thread: volatile, so that once the first
+        // dispose ends every thread sees the client disposed (a second dispose returns without waiting for the first).
+        private volatile bool _isDisposed;
 
         // 1 once Dispose() was called: see Dispose().
         private int _disposeStarted;
