@@ -553,6 +553,60 @@ namespace Renci.SshNet.Tests.Classes
             Assert.AreEqual(0, NonZeroBytesOfReadBuffer(shellStream).Length, "The bytes delivered while the channel was closing are still in the read buffer.");
         }
 
+        // The message listener thread read the event handler of the channel before Dispose removed it, and delivers its
+        // data only after DisposeAndClear returned: here, through the handler that the channel had when the stream
+        // subscribed to it. Also when another dispose (the channel closed, or the connection was lost) came first, and
+        // DisposeAndClear did not wait for it to close the channel.
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void DisposeAndClear_DataDeliveredAfterItReturned_DoesNotEnterTheReadBuffer(bool isAnotherDisposeFirst)
+        {
+            EventHandler<ChannelDataEventArgs> dataReceived = null;
+            _ = _channelSessionMock.SetupAdd(p => p.DataReceived += It.IsAny<EventHandler<ChannelDataEventArgs>>())
+                                   .Callback<EventHandler<ChannelDataEventArgs>>(handler => dataReceived = handler);
+            _ = _channelSessionMock.SetupRemove(p => p.DataReceived -= It.IsAny<EventHandler<ChannelDataEventArgs>>());
+            _channelSessionMock.Setup(p => p.Dispose());
+
+            var shellStream = CreateShellStream();
+            Assert.IsNotNull(dataReceived);
+            var secret = _encoding.GetBytes("UNREAD_SECRET_TERMINAL_LINE_987654");
+
+            if (isAnotherDisposeFirst)
+            {
+                shellStream.Dispose();
+            }
+
+            shellStream.DisposeAndClear();
+            dataReceived(_channelSessionMock.Object, new ChannelDataEventArgs(5, secret));
+
+            Assert.AreEqual(0, ReadBuffer(shellStream).ActiveLength, "What arrived after DisposeAndClear returned is in the read buffer.");
+            Assert.AreEqual(0, NonZeroBytesOfReadBuffer(shellStream).Length, "What arrived after DisposeAndClear returned is in the array of the read buffer.");
+            Assert.AreEqual(0, ReadOfDisposed(shellStream));
+        }
+
+        // The same late delivery after Dispose: what was not read stays readable (only DisposeAndClear discards it).
+        [TestMethod]
+        public void Dispose_DataDeliveredAfterItReturned_IsStillReadable()
+        {
+            EventHandler<ChannelDataEventArgs> dataReceived = null;
+            _ = _channelSessionMock.SetupAdd(p => p.DataReceived += It.IsAny<EventHandler<ChannelDataEventArgs>>())
+                                   .Callback<EventHandler<ChannelDataEventArgs>>(handler => dataReceived = handler);
+            _ = _channelSessionMock.SetupRemove(p => p.DataReceived -= It.IsAny<EventHandler<ChannelDataEventArgs>>());
+            _channelSessionMock.Setup(p => p.Dispose());
+
+            var shellStream = CreateShellStream();
+            Assert.IsNotNull(dataReceived);
+            var output = _encoding.GetBytes("output-that-arrived-late");
+
+            shellStream.Dispose();
+            dataReceived(_channelSessionMock.Object, new ChannelDataEventArgs(5, output));
+
+            var read = new byte[output.Length];
+            Assert.AreEqual(output.Length, shellStream.Read(read, 0, read.Length));
+            CollectionAssert.AreEqual(output, read);
+        }
+
         [TestMethod]
         public void DisposeAndClear_AfterTheChannelWasClosed_ClearsTheBytesReceivedButNotRead()
         {

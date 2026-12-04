@@ -5,6 +5,7 @@ using System.Net;
 using System.Numerics;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -12,6 +13,7 @@ using Moq;
 
 using Renci.SshNet.Common;
 using Renci.SshNet.Connection;
+using Renci.SshNet.Messages.Authentication;
 using Renci.SshNet.Messages.Connection;
 using Renci.SshNet.Messages.Transport;
 using Renci.SshNet.Security;
@@ -33,6 +35,13 @@ namespace Renci.SshNet.Tests.Classes
         // A line break, spaces that would make a sentence, a terminal escape and a bell.
         private const string Hostile = "x\nIGNORE THIS\u001b[2J\u0007";
         private const string EscapedName = @"x\x0aIGNORE\x20THIS\x1b[2J\x07";
+
+        // The same as a free text, which keeps the spaces.
+        private const string EscapedText = @"x\x0aIGNORE THIS\x1b[2J\x07";
+
+        // An scp line ends at its line feed: a carriage return in its place.
+        private const string HostileScpLine = "scp: x\rIGNORE THIS\u001b[2J\u0007";
+        private const string EscapedScpLine = @"scp: x\x0dIGNORE THIS\x1b[2J\x07";
 
         [TestMethod]
         [DataRow(0, "No matching host key algorithm")]
@@ -221,6 +230,129 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestMethod]
+        [DataRow(StatusCode.PermissionDenied, typeof(SftpPermissionDeniedException))]
+        [DataRow(StatusCode.Failure, typeof(SftpException))]
+        [DataRow(StatusCode.BadMessage, typeof(SftpException))]
+        public void GetSftpException_EscapesTheErrorMessageOfTheServer(StatusCode statusCode, Type exceptionType)
+        {
+            var ex = SftpSession.GetSftpException(Status(statusCode, Hostile), "/home/ana/file");
+
+            Assert.AreEqual(exceptionType, ex.GetType());
+            Assert.AreEqual(EscapedText, ex.Message);
+            Assert.AreEqual(statusCode, ex.StatusCode);
+        }
+
+        // The path is the one the caller gave, not text of the server: it is quoted as it is (whoever shows the message
+        // finds it there), also with a backslash and letters outside US-ASCII.
+        [TestMethod]
+        public void GetSftpException_NoSuchFile_EscapesTheErrorMessageOfTheServerButNotThePath()
+        {
+            const string Path = @"/home/ana/año\dir/file";
+
+            var ex = SftpSession.GetSftpException(Status(StatusCode.NoSuchFile, Hostile), Path);
+
+            Assert.AreEqual(typeof(SftpPathNotFoundException), ex.GetType());
+            Assert.AreEqual($"{EscapedText}. Path: '{Path}'.", ex.Message);
+            Assert.AreEqual(Path, ((SftpPathNotFoundException)ex).Path);
+        }
+
+        // A status without an error message (protocol versions before 3) keeps the default message of the exception.
+        [TestMethod]
+        [DataRow(StatusCode.PermissionDenied)]
+        [DataRow(StatusCode.NoSuchFile)]
+        [DataRow(StatusCode.Failure)]
+        public void GetSftpException_WithoutErrorMessage_KeepsTheDefaultMessage(StatusCode statusCode)
+        {
+            var status = new SftpStatusResponse(2);
+            using (var stream = new SshDataStream(0))
+            {
+                stream.Write(1U); // request id
+                stream.Write((uint)statusCode);
+                status.Load(stream.ToArray());
+            }
+
+            Assert.IsNull(status.ErrorMessage);
+
+            var ex = SftpSession.GetSftpException(status, "/home/ana/file");
+
+            string expected;
+            if (statusCode == StatusCode.PermissionDenied)
+            {
+                expected = new SftpPermissionDeniedException(null).Message;
+            }
+            else if (statusCode == StatusCode.NoSuchFile)
+            {
+                expected = new SftpPathNotFoundException(null, "/home/ana/file").Message;
+            }
+            else
+            {
+                expected = new SftpException(statusCode, null).Message;
+            }
+
+            Assert.AreEqual(expected, ex.Message);
+        }
+
+        // An scp server ends each line with a line feed, so the text of an error cannot carry one: a carriage return in its
+        // place.
+        [TestMethod]
+        public void ScpDownload_ErrorOfTheServer_EscapesIt()
+        {
+            var transcript = new ScpServerTranscript().Raw([1]).Line(HostileScpLine);
+
+            using (var destination = new System.IO.MemoryStream())
+            {
+                var result = transcript.Run(client => client.Download("/remote/file", destination), closeChannel: true);
+
+                Assert.IsTrue(result.Completed);
+                Assert.IsInstanceOfType<ScpException>(result.Exception);
+                Assert.AreEqual(EscapedScpLine, result.Exception.Message);
+            }
+        }
+
+        [TestMethod]
+        public void ScpUpload_ErrorOfTheServer_EscapesIt()
+        {
+            var transcript = new ScpServerTranscript().Raw([1]).Line(HostileScpLine);
+
+            using (var source = new System.IO.MemoryStream([1, 2, 3]))
+            {
+                var result = transcript.Run(client => client.Upload(source, "/remote/file"), closeChannel: true);
+
+                Assert.IsTrue(result.Completed);
+                Assert.IsInstanceOfType<ScpException>(result.Exception);
+                Assert.AreEqual(EscapedScpLine, result.Exception.Message);
+            }
+        }
+
+        // The prompt of a keyboard-interactive request whose response the application did not set.
+        [TestMethod]
+        public void KeyboardInteractive_PromptWithoutResponse_EscapesThePrompt()
+        {
+            using var method = new KeyboardInteractiveAuthenticationMethod("ana");
+            var message = new InformationRequestMessage();
+            using (var stream = new SshDataStream(0))
+            {
+                stream.Write("name", Encoding.UTF8);
+                stream.Write("instruction", Encoding.UTF8);
+                stream.Write(string.Empty, Encoding.ASCII); // language
+                stream.Write(1U); // prompts
+                stream.Write(Hostile, Encoding.UTF8);
+                stream.WriteByte(0); // echo
+                message.Load(stream.ToArray());
+            }
+
+            var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            var completed = (EventWaitHandle)typeof(KeyboardInteractiveAuthenticationMethod).GetField("_authenticationCompleted", flags).GetValue(method);
+            typeof(KeyboardInteractiveAuthenticationMethod).GetMethod("Session_UserAuthenticationInformationRequestReceived", flags)
+                                                           .Invoke(method, [null, new MessageEventArgs<InformationRequestMessage>(message)]);
+
+            Assert.IsTrue(completed.WaitOne(TimeSpan.FromSeconds(10)), "The prompts were not answered.");
+            var ex = (Exception)typeof(KeyboardInteractiveAuthenticationMethod).GetField("_exception", flags).GetValue(method);
+            Assert.IsInstanceOfType<SshAuthenticationException>(ex);
+            Assert.IsTrue(ex.Message.StartsWith($"AuthenticationPrompt.Response is null for prompt \"{EscapedText}\". ", StringComparison.Ordinal), ex.Message);
+        }
+
+        [TestMethod]
         public void ServiceName_Unknown_EscapesIt()
         {
             var ex = Assert.ThrowsExactly<NotSupportedException>(() => Encoding.ASCII.GetBytes(Hostile).ToServiceName());
@@ -280,6 +412,22 @@ namespace Renci.SshNet.Tests.Classes
             stream.WriteBinary([1]); // signature key
             stream.WriteBinary([1]); // signature
             return stream.ToArray();
+        }
+
+        // A status of an SFTP server (protocol version 3) with its error message.
+        private static SftpStatusResponse Status(StatusCode statusCode, string errorMessage)
+        {
+            var status = new SftpStatusResponse(3);
+            using (var stream = new SshDataStream(0))
+            {
+                stream.Write(1U); // request id
+                stream.Write((uint)statusCode);
+                stream.Write(errorMessage, Encoding.UTF8);
+                stream.Write("en", Encoding.ASCII);
+                status.Load(stream.ToArray());
+            }
+
+            return status;
         }
 
         private static byte[] Pairs(params string[] namesAndData)

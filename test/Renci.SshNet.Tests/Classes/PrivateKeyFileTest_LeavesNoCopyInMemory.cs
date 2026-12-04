@@ -104,6 +104,42 @@ namespace Renci.SshNet.Tests.Classes
             Assert.AreEqual(before, after, "Reading the key file left a copy of its private part in the memory of the process.");
         }
 
+        // The readers do not rent from PinnedArrayPool today (they create their arrays with PinnedArrayPool.Allocate and
+        // clear them through SensitiveArrays): one that did would leave its copy in an array of the pool, and the count
+        // above sees it only if the pool clears what is returned to it. This checks that the count sees a copy of the
+        // private part in a pooled array, and that the array no longer holds it once it is returned.
+        [TestMethod]
+        public void PooledArrayWithThePrivatePart_ReturnedToThePool_LeavesNoCopy()
+        {
+            ProcessMemory.SkipUnlessLinux();
+
+            var masked = OpenAndDispose(ReadAll("Key.OPENSSH.ED25519.txt"), passPhrase: null);
+            int before;
+            int whileRented;
+            int after;
+
+            using (PinnedArrayAssert.NoCollections())
+            {
+                before = Count(masked, maskedDerivedKey: null);
+
+                var rented = PinnedArrayPool.Rent(PatternLength);
+                masked.CopyTo(rented, 0);
+                ProcessMemory.Mask(rented.AsSpan(0, PatternLength));
+                whileRented = Count(masked, maskedDerivedKey: null);
+
+                PinnedArrayPool.Return(rented);
+                after = Count(masked, maskedDerivedKey: null);
+
+                Assert.AreEqual(
+                    System.Runtime.GCLatencyMode.NoGCRegion,
+                    System.Runtime.GCSettings.LatencyMode,
+                    "A collection happened while the copies were counted: what it moved could not be told apart.");
+            }
+
+            Assert.AreEqual(before + 1, whileRented, "The copy of the private part in the pooled array was not counted.");
+            Assert.AreEqual(before, after, "A pooled array returned with the private part still holds it.");
+        }
+
         // Reads the key file and disposes it; returns its private part, masked.
         private static byte[] OpenAndDispose(byte[] file, string passPhrase)
         {

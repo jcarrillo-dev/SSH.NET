@@ -73,6 +73,29 @@ namespace Renci.SshNet.Tests.Classes
             });
         }
 
+        // SendData found the session not disposed and read the channel, and the session is disposed while it asks the
+        // channel whether it is open (here, on the same thread, from IsOpen of the channel): the channel it read is closed
+        // because of that disposal, and SendData fails as on a disposed session, not as on one that was never opened.
+        [TestMethod]
+        public void SendData_DisposedWhileItChecksTheChannel_ThrowsObjectDisposedException()
+        {
+            _subsystemSession.Connect();
+            var isDisposing = false;
+            _channelMock.Setup(p => p.IsOpen).Returns(() =>
+            {
+                if (!isDisposing)
+                {
+                    isDisposing = true;
+                    _subsystemSession.Dispose();
+                }
+
+                return false;
+            });
+
+            _ = Assert.ThrowsExactly<ObjectDisposedException>(() => _subsystemSession.SendData([1, 2, 3]));
+            Assert.IsTrue(isDisposing, "The session was not disposed while SendData checked the channel.");
+        }
+
         [TestMethod]
         public void Channel_TheCloseOfTheChannelThrew_ThrowsObjectDisposedException()
         {

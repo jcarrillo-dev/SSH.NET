@@ -131,6 +131,29 @@ namespace Renci.SshNet.Tests.Classes.Sftp
             Assert.AreEqual(0, CountNonZero(BufferArray()), "The buffer still holds bytes of the packet that was read out of it.");
         }
 
+        // The message listener thread read the event handler of the channel before the disposal removed it (here, the
+        // handler of the session itself), and delivers the rest of a packet only after the disposal: it does not enter the
+        // buffer, which the disposal cleared.
+        [TestMethod]
+        public void DataDeliveredAfterDispose_DoesNotEnterTheBuffer()
+        {
+            var dataReceived = (EventHandler<ChannelDataEventArgs>)Delegate.CreateDelegate(
+                typeof(EventHandler<ChannelDataEventArgs>),
+                _sftpSession,
+                typeof(SubsystemSession).GetMethod("Channel_DataReceived", BindingFlags.NonPublic | BindingFlags.Instance));
+            var response = DataResponse(2, FileData(20000, (byte)'D'));
+
+            Receive(response.AsSpan(0, 100).ToArray());
+            Assert.AreNotEqual(0, CountNonZero(BufferArray()), "The start of the packet was expected in the buffer.");
+
+            _sftpSession.Dispose();
+            Assert.AreEqual(0, CountNonZero(BufferArray()), "The disposal did not clear the start of the packet.");
+
+            dataReceived(_channelSessionMock.Object, new ChannelDataEventArgs(0, new ArraySegment<byte>(response, 100, 5000)));
+
+            Assert.AreEqual(0, CountNonZero(BufferArray()), "What arrived after the disposal entered the buffer.");
+        }
+
 #if NET
         // The packets with what is read from a file are assembled in this buffer: if the garbage collector moved the
         // array, the old copy would stay in the memory it leaves behind, out of reach of any clearing.
