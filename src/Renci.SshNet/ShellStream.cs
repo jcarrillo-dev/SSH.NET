@@ -52,6 +52,11 @@ namespace Renci.SshNet
         // so that every read sees the last write.
         private volatile bool _disposed;
 
+        // Set by DisposeAndClear when it clears the read buffer, under _sync: the message listener thread may have read the
+        // event handler of the channel before Dispose removed it, and deliver data afterwards. That data is not copied to
+        // the read buffer, which DisposeAndClear leaves empty. Dispose does not set it: what was not read stays readable.
+        private bool _isReadBufferDiscarded;
+
         /// <summary>
         /// Occurs when data was received.
         /// </summary>
@@ -1128,7 +1133,8 @@ namespace Renci.SshNet
         /// <remarks>
         /// <see cref="Stream.Dispose()"/> closes the channel and leaves what was not read yet readable. This is for
         /// the owner that will not read from the stream anymore: afterwards there is nothing left to read, and what
-        /// the terminal printed and nobody read does not stay in the read buffer until the memory is reused.
+        /// the terminal printed and nobody read does not stay in the read buffer until the memory is reused, nor what
+        /// the channel delivers after this returns.
         /// </remarks>
         public void DisposeAndClear()
         {
@@ -1142,6 +1148,7 @@ namespace Renci.SshNet
                 // Also when closing the channel fails.
                 lock (_sync)
                 {
+                    _isReadBufferDiscarded = true;
                     _readBuffer.DiscardAndClear(_readBuffer.ActiveLength);
                 }
             }
@@ -1177,13 +1184,17 @@ namespace Renci.SshNet
         {
             lock (_sync)
             {
-                // Without stale copies: the read buffer lives as long as the stream, and what was read from it (or moved
-                // inside it) would otherwise stay until later output overwrote it.
-                _readBuffer.EnsureAvailableSpaceAndClear(e.Data.Count);
+                // After DisposeAndClear nothing enters the read buffer (see _isReadBufferDiscarded).
+                if (!_isReadBufferDiscarded)
+                {
+                    // Without stale copies: the read buffer lives as long as the stream, and what was read from it (or
+                    // moved inside it) would otherwise stay until later output overwrote it.
+                    _readBuffer.EnsureAvailableSpaceAndClear(e.Data.Count);
 
-                e.Data.AsSpan().CopyTo(_readBuffer.AvailableSpan);
+                    e.Data.AsSpan().CopyTo(_readBuffer.AvailableSpan);
 
-                _readBuffer.Commit(e.Data.Count);
+                    _readBuffer.Commit(e.Data.Count);
+                }
 
                 Monitor.PulseAll(_sync);
             }
