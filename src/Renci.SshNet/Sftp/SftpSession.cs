@@ -1562,9 +1562,9 @@ namespace Renci.SshNet.Sftp
         internal static SftpException GetSftpException(SftpStatusResponse response, string path = null)
         {
             // The error message is text of the server: escaped and cut, so that it cannot break the message into lines or
-            // send terminal escapes. Without one (protocol versions before 3), the default message of the exception. The
-            // path is the caller's own, and it is quoted as it is.
-            var errorMessage = response.ErrorMessage is null ? null : ServerText.Text(response.ErrorMessage);
+            // send terminal escapes. Without one (protocol versions before 3) it is empty, and the exception takes its
+            // default message. The path is the caller's own, and it is quoted as it is.
+            var errorMessage = ServerText.Text(response.ErrorMessage);
 
 #pragma warning disable IDE0010 // Add missing cases
             switch (response.StatusCode)
