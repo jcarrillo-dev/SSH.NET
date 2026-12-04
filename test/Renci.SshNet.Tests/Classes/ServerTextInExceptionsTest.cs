@@ -256,6 +256,19 @@ namespace Renci.SshNet.Tests.Classes
             Assert.AreEqual(Path, ((SftpPathNotFoundException)ex).Path);
         }
 
+        // The messages of the sftp-server of OpenSSH (printable US-ASCII with spaces) are quoted as they come.
+        [TestMethod]
+        [DataRow(StatusCode.PermissionDenied, "Permission denied", "Permission denied")]
+        [DataRow(StatusCode.NoSuchFile, "No such file", "No such file. Path: '/home/ana/file'.")]
+        [DataRow(StatusCode.Failure, "Failure", "Failure")]
+        [DataRow(StatusCode.OperationUnsupported, "Operation unsupported", "Operation unsupported")]
+        public void GetSftpException_MessageOfOpenSsh_IsQuotedAsItComes(StatusCode statusCode, string errorMessage, string expected)
+        {
+            var ex = SftpSession.GetSftpException(Status(statusCode, errorMessage), "/home/ana/file");
+
+            Assert.AreEqual(expected, ex.Message);
+        }
+
         // A status without an error message (protocol versions before 3) keeps the default message of the exception.
         [TestMethod]
         [DataRow(StatusCode.PermissionDenied)]
