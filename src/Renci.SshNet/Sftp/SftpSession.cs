@@ -1561,16 +1561,21 @@ namespace Renci.SshNet.Sftp
 
         internal static SftpException GetSftpException(SftpStatusResponse response, string path = null)
         {
+            // The error message is text of the server: escaped and cut, so that it cannot break the message into lines or
+            // send terminal escapes. Without one (protocol versions before 3), the default message of the exception. The
+            // path is the caller's own, and it is quoted as it is.
+            var errorMessage = response.ErrorMessage is null ? null : ServerText.Text(response.ErrorMessage);
+
 #pragma warning disable IDE0010 // Add missing cases
             switch (response.StatusCode)
             {
                 case StatusCode.Ok:
                     return null;
                 case StatusCode.PermissionDenied:
-                    return new SftpPermissionDeniedException(response.ErrorMessage);
+                    return new SftpPermissionDeniedException(errorMessage);
                 case StatusCode.NoSuchFile:
 
-                    var message = response.ErrorMessage;
+                    var message = errorMessage;
 
                     if (!string.IsNullOrEmpty(message) && path is not null)
                     {
@@ -1580,7 +1585,7 @@ namespace Renci.SshNet.Sftp
                     return new SftpPathNotFoundException(message, path);
 
                 default:
-                    return new SftpException(response.StatusCode, response.ErrorMessage);
+                    return new SftpException(response.StatusCode, errorMessage);
             }
 #pragma warning restore IDE0010 // Add missing cases
         }

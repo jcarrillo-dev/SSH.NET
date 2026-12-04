@@ -131,7 +131,7 @@ namespace Renci.SshNet
                             {
                                 throw new SshAuthenticationException(
                                     $"{nameof(AuthenticationPrompt)}.{nameof(prompt.Response)} is null for " +
-                                    $"prompt \"{prompt.Request}\". You can set this by subscribing to " +
+                                    $"prompt \"{ServerText.Text(prompt.Request)}\". You can set this by subscribing to " +
                                     $"{nameof(KeyboardInteractiveAuthenticationMethod)}.{nameof(AuthenticationPrompt)} " +
                                     $"and inspecting the {nameof(AuthenticationPromptEventArgs.Prompts)} property " +
                                     $"of the event args.");

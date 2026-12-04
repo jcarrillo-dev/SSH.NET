@@ -78,7 +78,8 @@ namespace Renci.SshNet.Common
         }
 
         /// <summary>
-        /// A free text (the description of a disconnection): it keeps the printable US-ASCII and the space, and it is cut
+        /// A free text (the description of a disconnection, the error of an SFTP or SCP server, the prompt of a
+        /// keyboard-interactive request): it keeps the printable US-ASCII and the space, and it is cut
         /// after <see cref="MaximumTextLength"/> characters.
         /// </summary>
         /// <param name="text">The text that the server sent.</param>

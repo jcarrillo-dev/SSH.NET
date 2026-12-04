@@ -786,7 +786,8 @@ namespace Renci.SshNet
             {
                 var errorText = ReadString(input);
 
-                throw new ScpException(errorText);
+                // Text of the server: escaped and cut (ServerText).
+                throw new ScpException(ServerText.Text(errorText));
             }
         }
 
@@ -860,7 +861,8 @@ namespace Renci.SshNet
 #endif
             if (hasError)
             {
-                throw new ScpException(line);
+                // Text of the server: escaped and cut (ServerText).
+                throw new ScpException(ServerText.Text(line));
             }
 
             return line;
