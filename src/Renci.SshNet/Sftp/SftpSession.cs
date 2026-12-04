@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Renci.SshNet.Channels;
 using Renci.SshNet.Common;
 using Renci.SshNet.Sftp.Requests;
 using Renci.SshNet.Sftp.Responses;
@@ -1509,7 +1510,7 @@ namespace Renci.SshNet.Sftp
             // one containing 16384 bytes (13 bytes header, and 16371 bytes file data)
             // and one with the remaining 13 bytes of file data
             const uint lengthOfNonDataProtocolFields = 13u;
-            var maximumPacketSize = Channel.LocalPacketSize;
+            var maximumPacketSize = OpenChannel.LocalPacketSize;
             return Math.Min(bufferSize, maximumPacketSize) - lengthOfNonDataProtocolFields;
         }
 
@@ -1540,8 +1541,22 @@ namespace Renci.SshNet.Sftp
              */
 
             var lengthOfNonDataProtocolFields = 25u + (uint)handle.Length;
-            var maximumPacketSize = Channel.RemotePacketSize;
+            var maximumPacketSize = OpenChannel.RemotePacketSize;
             return Math.Min(bufferSize, maximumPacketSize) - lengthOfNonDataProtocolFields;
+        }
+
+        /// <summary>
+        /// Gets the channel to size a request with.
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+        /// <exception cref="InvalidOperationException">The session is not open (never connected, or disconnected without
+        /// being disposed): it has no channel, and it fails as sending data on it does.</exception>
+        private IChannelSession OpenChannel
+        {
+            get
+            {
+                return Channel ?? throw new InvalidOperationException("The session is not open.");
+            }
         }
 
         internal static SftpException GetSftpException(SftpStatusResponse response, string path = null)
