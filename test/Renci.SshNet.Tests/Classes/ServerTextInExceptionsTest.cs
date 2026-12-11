@@ -39,6 +39,10 @@ namespace Renci.SshNet.Tests.Classes
         // The same as a free text, which keeps the spaces.
         private const string EscapedText = @"x\x0aIGNORE THIS\x1b[2J\x07";
 
+        // A backslash, letters outside US-ASCII and more than ServerText.MaximumTextLength characters: what the escape and the
+        // cut of a free text change.
+        private static readonly string LongTextOfTheServer = @" a\b año € " + new string('x', 300);
+
         // An scp line ends at its line feed: a carriage return in its place.
         private const string HostileScpLine = "scp: x\rIGNORE THIS\u001b[2J\u0007";
         private const string EscapedScpLine = @"scp: x\x0dIGNORE THIS\x1b[2J\x07";
@@ -91,6 +95,34 @@ namespace Renci.SshNet.Tests.Classes
 
             var exception = (Exception)typeof(Session).GetField("_exception", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(session);
             Assert.AreEqual(@"The connection was closed by the server: byex\x0aIGNORE THIS\x1b[2J\x07 (ByApplication).", exception.Message);
+        }
+
+        // The description, as the server sent it, besides the message, which quotes it escaped and cut: an application that
+        // treats the text of the server its own way (hides secrets in it, cuts it, escapes it) cannot undo the escaped form, and
+        // what was cut is lost.
+        [TestMethod]
+        public void DisconnectReceived_KeepsTheDescriptionAsItCame()
+        {
+            var connectionInfo = new ConnectionInfo(IPAddress.Loopback.ToString(), 8122, "user", new NoneAuthenticationMethod("user"));
+            using var session = new Session(connectionInfo, new Mock<IServiceFactory>().Object, new Mock<ISocketFactory>().Object);
+            var description = "bye" + Hostile + LongTextOfTheServer;
+
+            session.OnDisconnectReceived(new DisconnectMessage(DisconnectReason.ByApplication, description));
+
+            var exception = (SshConnectionException)typeof(Session).GetField("_exception", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(session);
+            Assert.AreEqual(description, exception.DisconnectDescription);
+            Assert.AreEqual($"The connection was closed by the server: {ServerText.Text(description)} (ByApplication).", exception.Message);
+            Assert.AreEqual(DisconnectReason.ByApplication, exception.DisconnectReason);
+        }
+
+        // A connection that was not closed by a disconnect message of the server has no description.
+        [TestMethod]
+        public void SshConnectionException_NotFromADisconnectMessageOfTheServer_HasNoDescription()
+        {
+            var ex = StartKeyExchange(KeyExchangeInit(0, [Hostile]));
+
+            Assert.IsNull(ex.DisconnectDescription);
+            Assert.IsNull(new SshConnectionException("Client not connected.").DisconnectDescription);
         }
 
         [TestMethod]
@@ -303,6 +335,44 @@ namespace Renci.SshNet.Tests.Classes
             }
 
             Assert.AreEqual(expected, ex.Message);
+        }
+
+        // The error message, as the server sent it, besides the message of the exception, which quotes it escaped and cut: an
+        // application that treats the text of the server its own way (hides secrets in it, cuts it, escapes it) cannot undo the
+        // escaped form, and what was cut is lost.
+        [TestMethod]
+        [DataRow(StatusCode.PermissionDenied)]
+        [DataRow(StatusCode.NoSuchFile)]
+        [DataRow(StatusCode.Failure)]
+        [DataRow(StatusCode.BadMessage)]
+        public void GetSftpException_KeepsTheErrorMessageOfTheServerAsItCame(StatusCode statusCode)
+        {
+            var errorMessage = Hostile + LongTextOfTheServer;
+
+            var ex = SftpSession.GetSftpException(Status(statusCode, errorMessage), "/home/ana/file");
+
+            Assert.AreEqual(errorMessage, ex.ServerErrorMessage);
+            Assert.AreEqual(ServerText.Text(errorMessage), statusCode == StatusCode.NoSuchFile ? ex.Message.Substring(0, ServerText.Text(errorMessage).Length) : ex.Message);
+        }
+
+        // A status without an error message (protocol versions before 3) has none.
+        [TestMethod]
+        [DataRow(StatusCode.PermissionDenied)]
+        [DataRow(StatusCode.NoSuchFile)]
+        [DataRow(StatusCode.Failure)]
+        public void GetSftpException_WithoutErrorMessage_HasNoErrorMessageOfTheServer(StatusCode statusCode)
+        {
+            var status = new SftpStatusResponse(2);
+            using (var stream = new SshDataStream(0))
+            {
+                stream.Write(1U); // request id
+                stream.Write((uint)statusCode);
+                status.Load(stream.ToArray());
+            }
+
+            var ex = SftpSession.GetSftpException(status, "/home/ana/file");
+
+            Assert.IsNull(ex.ServerErrorMessage);
         }
 
         // An scp server ends each line with a line feed, so the text of an error cannot carry one: a carriage return in its
