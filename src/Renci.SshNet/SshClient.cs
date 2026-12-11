@@ -17,14 +17,6 @@ namespace Renci.SshNet
         /// </summary>
         private readonly List<ForwardedPort> _forwardedPorts;
 
-        /// <summary>
-        /// Holds a value indicating whether the current instance is disposed.
-        /// </summary>
-        /// <value>
-        /// <see langword="true"/> if the current instance is disposed; otherwise, <see langword="false"/>.
-        /// </value>
-        private bool _isDisposed;
-
         private MemoryStream? _inputStream;
 
         /// <inheritdoc />
@@ -341,17 +333,12 @@ namespace Renci.SshNet
         {
             base.Dispose(disposing);
 
-            if (_isDisposed)
-            {
-                return;
-            }
-
+            // Without a disposed mark of its own (the one of BaseClient guards the client): BaseClient.Dispose calls this once,
+            // and a second call finds the input stream already gone.
             if (disposing)
             {
                 _inputStream?.Dispose();
                 _inputStream = null;
-
-                _isDisposed = true;
             }
         }
 
