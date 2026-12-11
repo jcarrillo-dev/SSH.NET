@@ -1712,7 +1712,11 @@ namespace Renci.SshNet
             // set below
             _isDisconnecting = true;
 
-            _exception = new SshConnectionException(string.Format(CultureInfo.InvariantCulture, "The connection was closed by the server: {0} ({1}).", ServerText.Text(message.Description), message.ReasonCode), message.ReasonCode);
+            // The message quotes the description escaped and cut (ServerText); the exception keeps it also as it came.
+            _exception = new SshConnectionException(string.Format(CultureInfo.InvariantCulture, "The connection was closed by the server: {0} ({1}).", ServerText.Text(message.Description), message.ReasonCode), message.ReasonCode)
+            {
+                DisconnectDescription = message.Description,
+            };
             _ = _exceptionWaitHandle.Set();
 
             DisconnectReceived?.Invoke(this, new MessageEventArgs<DisconnectMessage>(message));

@@ -21,6 +21,20 @@ namespace Renci.SshNet.Common
         public StatusCode StatusCode { get; }
 
         /// <summary>
+        /// Gets the error message that the server sent with the status, as it sent it.
+        /// </summary>
+        /// <value>
+        /// The error message of the server, or <see langword="null"/> if it sent none (versions of the protocol before 3) or
+        /// the exception does not come from a status of the server.
+        /// </value>
+        /// <remarks>
+        /// The message of the exception quotes it escaped and cut, so that the server cannot break the message into lines nor
+        /// send terminal escapes in it. An application that treats the text of the server its own way (hides secrets in it,
+        /// cuts it, escapes it) needs it as it came: the escaped form cannot be undone, and what was cut is lost.
+        /// </remarks>
+        public string? ServerErrorMessage { get; internal init; }
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="SftpException"/> class.
         /// </summary>
         /// <param name="statusCode">The status code that indicates the error that occurred.</param>

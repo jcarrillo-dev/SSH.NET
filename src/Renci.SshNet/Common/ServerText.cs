@@ -13,7 +13,9 @@ namespace Renci.SshNet.Common
     /// </summary>
     /// <remarks>
     /// A character that is not kept is written as <c>\xNN</c> (or <c>\uNNNN</c> above U+00FF), and the backslash as
-    /// <c>\\</c>, so that an escape cannot be faked. What is cut ends in <c>...</c>.
+    /// <c>\\</c>, so that an escape cannot be faked. What is cut ends in <c>...</c>. The exceptions that quote a free text
+    /// of the server keep it also as it came (<see cref="SftpException.ServerErrorMessage"/>,
+    /// <see cref="SshConnectionException.DisconnectDescription"/>), for an application that treats it its own way.
     /// </remarks>
     internal static class ServerText
     {

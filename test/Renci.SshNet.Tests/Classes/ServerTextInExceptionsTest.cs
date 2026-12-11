@@ -39,13 +39,13 @@ namespace Renci.SshNet.Tests.Classes
         // The same as a free text, which keeps the spaces.
         private const string EscapedText = @"x\x0aIGNORE THIS\x1b[2J\x07";
 
-        // A backslash, letters outside US-ASCII and more than ServerText.MaximumTextLength characters: what the escape and the
-        // cut of a free text change.
-        private static readonly string LongTextOfTheServer = @" a\b año € " + new string('x', 300);
-
         // An scp line ends at its line feed: a carriage return in its place.
         private const string HostileScpLine = "scp: x\rIGNORE THIS\u001b[2J\u0007";
         private const string EscapedScpLine = @"scp: x\x0dIGNORE THIS\x1b[2J\x07";
+
+        // A backslash, letters outside US-ASCII and more than ServerText.MaximumTextLength characters: what the escape and the
+        // cut of a free text change.
+        private static readonly string LongTextOfTheServer = @" a\b año € " + new string('x', 300);
 
         [TestMethod]
         [DataRow(0, "No matching host key algorithm")]

@@ -21,6 +21,19 @@ namespace Renci.SshNet.Common
         public DisconnectReason DisconnectReason { get; private set; }
 
         /// <summary>
+        /// Gets the description that the server sent with its disconnect message, as it sent it.
+        /// </summary>
+        /// <value>
+        /// The description, or <see langword="null"/> if the connection was not closed by a disconnect message of the server.
+        /// </value>
+        /// <remarks>
+        /// The message of the exception quotes it escaped and cut, so that the server cannot break the message into lines nor
+        /// send terminal escapes in it. An application that treats the text of the server its own way (hides secrets in it,
+        /// cuts it, escapes it) needs it as it came: the escaped form cannot be undone, and what was cut is lost.
+        /// </remarks>
+        public string DisconnectDescription { get; internal init; }
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="SshConnectionException"/> class.
         /// </summary>
         public SshConnectionException()

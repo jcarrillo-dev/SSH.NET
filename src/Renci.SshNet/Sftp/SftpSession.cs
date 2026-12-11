@@ -1563,7 +1563,8 @@ namespace Renci.SshNet.Sftp
         {
             // The error message is text of the server: escaped and cut, so that it cannot break the message into lines or
             // send terminal escapes. Without one (protocol versions before 3) it is empty, and the exception takes its
-            // default message. The path is the caller's own, and it is quoted as it is.
+            // default message. The exception keeps it also as it came (ServerErrorMessage). The path is the caller's own,
+            // and it is quoted as it is.
             var errorMessage = ServerText.Text(response.ErrorMessage);
 
 #pragma warning disable IDE0010 // Add missing cases
@@ -1572,7 +1573,7 @@ namespace Renci.SshNet.Sftp
                 case StatusCode.Ok:
                     return null;
                 case StatusCode.PermissionDenied:
-                    return new SftpPermissionDeniedException(errorMessage);
+                    return new SftpPermissionDeniedException(errorMessage) { ServerErrorMessage = response.ErrorMessage };
                 case StatusCode.NoSuchFile:
 
                     var message = errorMessage;
@@ -1582,10 +1583,10 @@ namespace Renci.SshNet.Sftp
                         message = $"{message}{(message[^1] == '.' ? " " : ". ")}Path: '{path}'.";
                     }
 
-                    return new SftpPathNotFoundException(message, path);
+                    return new SftpPathNotFoundException(message, path) { ServerErrorMessage = response.ErrorMessage };
 
                 default:
-                    return new SftpException(response.StatusCode, errorMessage);
+                    return new SftpException(response.StatusCode, errorMessage) { ServerErrorMessage = response.ErrorMessage };
             }
 #pragma warning restore IDE0010 // Add missing cases
         }
