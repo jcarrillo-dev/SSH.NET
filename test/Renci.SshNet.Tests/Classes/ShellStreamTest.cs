@@ -585,6 +585,57 @@ namespace Renci.SshNet.Tests.Classes
             Assert.AreEqual(0, ReadOfDisposed(shellStream));
         }
 
+        // What the channel delivers after DisposeAndClear does not reach the subscribers of DataReceived either: the event hands
+        // them a copy of the data, which nobody clears (the read buffer is cleared, and this copy is not in it).
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void DisposeAndClear_DataDeliveredAfterItReturned_DoesNotRaiseDataReceived(bool isAnotherDisposeFirst)
+        {
+            EventHandler<ChannelDataEventArgs> dataReceived = null;
+            _ = _channelSessionMock.SetupAdd(p => p.DataReceived += It.IsAny<EventHandler<ChannelDataEventArgs>>())
+                                   .Callback<EventHandler<ChannelDataEventArgs>>(handler => dataReceived = handler);
+            _ = _channelSessionMock.SetupRemove(p => p.DataReceived -= It.IsAny<EventHandler<ChannelDataEventArgs>>());
+            _channelSessionMock.Setup(p => p.Dispose());
+
+            var shellStream = CreateShellStream();
+            Assert.IsNotNull(dataReceived);
+            var raised = 0;
+            shellStream.DataReceived += (_, _) => raised++;
+
+            if (isAnotherDisposeFirst)
+            {
+                shellStream.Dispose();
+            }
+
+            shellStream.DisposeAndClear();
+            dataReceived(_channelSessionMock.Object, new ChannelDataEventArgs(5, _encoding.GetBytes("UNREAD_SECRET_TERMINAL_LINE_987654")));
+
+            Assert.AreEqual(0, raised, "DataReceived was raised with what arrived after DisposeAndClear returned.");
+        }
+
+        // The same late delivery after Dispose still raises DataReceived, with the data (only DisposeAndClear discards it).
+        [TestMethod]
+        public void Dispose_DataDeliveredAfterItReturned_StillRaisesDataReceived()
+        {
+            EventHandler<ChannelDataEventArgs> dataReceived = null;
+            _ = _channelSessionMock.SetupAdd(p => p.DataReceived += It.IsAny<EventHandler<ChannelDataEventArgs>>())
+                                   .Callback<EventHandler<ChannelDataEventArgs>>(handler => dataReceived = handler);
+            _ = _channelSessionMock.SetupRemove(p => p.DataReceived -= It.IsAny<EventHandler<ChannelDataEventArgs>>());
+            _channelSessionMock.Setup(p => p.Dispose());
+
+            var shellStream = CreateShellStream();
+            Assert.IsNotNull(dataReceived);
+            var output = _encoding.GetBytes("output-that-arrived-late");
+            byte[] raised = null;
+            shellStream.DataReceived += (_, e) => raised = e.Data;
+
+            shellStream.Dispose();
+            dataReceived(_channelSessionMock.Object, new ChannelDataEventArgs(5, output));
+
+            CollectionAssert.AreEqual(output, raised);
+        }
+
         // The same late delivery after Dispose: what was not read stays readable (only DisposeAndClear discards it).
         [TestMethod]
         public void Dispose_DataDeliveredAfterItReturned_IsStillReadable()
