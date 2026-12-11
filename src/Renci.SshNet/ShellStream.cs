@@ -1182,10 +1182,14 @@ namespace Renci.SshNet
 
         private void Channel_DataReceived(object? sender, ChannelDataEventArgs e)
         {
+            bool isDiscarded;
+
             lock (_sync)
             {
                 // After DisposeAndClear nothing enters the read buffer (see _isReadBufferDiscarded).
-                if (!_isReadBufferDiscarded)
+                isDiscarded = _isReadBufferDiscarded;
+
+                if (!isDiscarded)
                 {
                     // Without stale copies: the read buffer lives as long as the stream, and what was read from it (or
                     // moved inside it) would otherwise stay until later output overwrote it.
@@ -1199,7 +1203,12 @@ namespace Renci.SshNet
                 Monitor.PulseAll(_sync);
             }
 
-            DataReceived?.Invoke(this, new ShellDataEventArgs(e.Data.ToArray()));
+            // Nor is it handed to the subscribers: the event gives them a copy, which nobody clears. What arrived before
+            // DisposeAndClear marked the buffer is handed to them as before, also if they get it after it returned.
+            if (!isDiscarded)
+            {
+                DataReceived?.Invoke(this, new ShellDataEventArgs(e.Data.ToArray()));
+            }
         }
     }
 }
