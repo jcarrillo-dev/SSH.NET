@@ -65,6 +65,30 @@ namespace Renci.SshNet.Tests.Classes.Messages.Connection
             Assert.AreEqual("pre Pw\u00f1Lm8 \u00ff \u20ac \u00e2\u0082A\u00c3", info.SignalName);
         }
 
+        /// <summary>
+        /// The limits of well-formed UTF-8 (RFC 3629, section 4): what is not (an overlong form, a surrogate, a code point past
+        /// U+10FFFF, a lead byte that never starts one) is not decoded, so that none of its bytes is replaced; what is, at the
+        /// edge of those limits, is decoded.
+        /// </summary>
+        [TestMethod]
+        public void SignalName_AtTheLimitsOfUtf8_DecodesOnlyWellFormedSequences()
+        {
+            byte[] name =
+            [
+                0xC0, 0xAF, 0x20, 0xC2, 0x80, 0x20,
+                0xE0, 0x80, 0x80, 0x20, 0xE0, 0xA0, 0x80, 0x20,
+                0xED, 0xA0, 0x80, 0x20, 0xED, 0x9F, 0xBF, 0x20,
+                0xF0, 0x80, 0x80, 0x80, 0x20, 0xF0, 0x90, 0x80, 0x80, 0x20,
+                0xF4, 0x90, 0x80, 0x80, 0x20, 0xF4, 0x8F, 0xBF, 0xBF, 0x20, 0xF5, 0x80,
+            ];
+
+            var info = Load(name);
+
+            Assert.AreEqual(
+                "\u00c0\u00af \u0080 \u00e0\u0080\u0080 \u0800 \u00ed\u00a0\u0080 \ud7ff \u00f0\u0080\u0080\u0080 \U00010000 \u00f4\u0090\u0080\u0080 \U0010FFFF \u00f5\u0080",
+                info.SignalName);
+        }
+
         private static ExitSignalRequestInfo Load(string signalName)
         {
             return Load(Encoding.UTF8.GetBytes(signalName));
