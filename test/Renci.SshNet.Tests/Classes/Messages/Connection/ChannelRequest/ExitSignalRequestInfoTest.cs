@@ -7,9 +7,9 @@ namespace Renci.SshNet.Tests.Classes.Messages.Connection
 {
     /// <summary>
     /// The signal name of an "exit-signal" request is a name of the protocol that the server sends (RFC 4254, section 6.10:
-    /// "TERM", "KILL"... without the "SIG" prefix), and <see cref="SshCommand.ExitSignal"/> gives it to the application,
-    /// which can put it in a message: like the other names of the protocol, it is escaped and cut (<see cref="ServerText.Name(string)"/>),
-    /// so that a server cannot break that message into lines, send terminal escapes or write sentences of its own in it.
+    /// "TERM", "KILL"... without the "SIG" prefix), and <see cref="SshCommand.ExitSignal"/> gives it to the application as it
+    /// came, like upstream: the application that puts it in a message masks, cuts and escapes it there (escaped here first, a
+    /// secret that the server repeats in it would no longer match what the application masks).
     /// </summary>
     [TestClass]
     public class ExitSignalRequestInfoTest
@@ -23,22 +23,21 @@ namespace Renci.SshNet.Tests.Classes.Messages.Connection
         }
 
         [TestMethod]
-        public void SignalName_WithControlsAndSpaces_IsEscaped()
+        public void SignalName_WithControlsAndSpaces_IsKeptAsItCame()
         {
             var info = Load("x\nIGNORE THIS\u001b[2J\u0007");
 
-            Assert.AreEqual(@"x\x0aIGNORE\x20THIS\x1b[2J\x07", info.SignalName);
+            Assert.AreEqual("x\nIGNORE THIS\u001b[2J\u0007", info.SignalName);
         }
 
         [TestMethod]
-        public void SignalName_LongerThanAName_IsCut()
+        public void SignalName_LongerThanAName_IsKeptWhole()
         {
             var longName = new string('y', 200);
 
             var info = Load(longName);
 
-            Assert.AreEqual(ServerText.Name(longName), info.SignalName);
-            Assert.AreNotEqual(longName, info.SignalName);
+            Assert.AreEqual(longName, info.SignalName);
         }
 
         // An exit-signal request as the server sends it (RFC 4254, section 6.10), after the request name: want reply (false),
