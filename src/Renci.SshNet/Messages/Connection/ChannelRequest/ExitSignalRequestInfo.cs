@@ -1,4 +1,6 @@
-﻿namespace Renci.SshNet.Messages.Connection
+﻿using System.Text;
+
+namespace Renci.SshNet.Messages.Connection
 {
     /// <summary>
     /// Represents "exit-signal" type channel request information.
@@ -29,12 +31,19 @@
         /// Gets the name of the signal.
         /// </summary>
         /// <value>
-        /// The name of the signal.
+        /// The name of the signal, as the server sent it: decoded as UTF-8, with each byte that is not part of valid UTF-8 as
+        /// the character with its value (U+0080 to U+00FF).
         /// </value>
+        /// <remarks>
+        /// The server names the signal (RFC 4254, section 6.10) and the application that quotes the name masks, cuts and escapes
+        /// it. Decoded as ASCII, each byte that is not ASCII came as '?': a secret with such characters that the server repeats
+        /// in the name no longer matched what the application masks, and the rest of it came in the clear. A byte that does not
+        /// decode is neither dropped nor replaced, and what is valid UTF-8 around it (such a secret) comes as it was sent.
+        /// </remarks>
         public string SignalName
         {
-            get { return Ascii.GetString(_signalName, 0, _signalName.Length); }
-            private set { _signalName = Ascii.GetBytes(value); }
+            get { return DecodeName(_signalName); }
+            private set { _signalName = Utf8.GetBytes(value); }
         }
 
         /// <summary>
@@ -101,6 +110,94 @@
             CoreDumped = coreDumped;
             ErrorMessage = errorMessage;
             Language = language;
+        }
+
+        private static string DecodeName(byte[] bytes)
+        {
+            var name = new StringBuilder(bytes.Length);
+            var start = 0;
+            var i = 0;
+            while (i < bytes.Length)
+            {
+                var length = Utf8SequenceLength(bytes, i);
+                if (length > 0)
+                {
+                    i += length;
+                    continue;
+                }
+
+                _ = name.Append(Utf8.GetString(bytes, start, i - start)).Append((char)bytes[i]);
+                i++;
+                start = i;
+            }
+
+            return name.Append(Utf8.GetString(bytes, start, bytes.Length - start)).ToString();
+        }
+
+        // The length of the well-formed UTF-8 sequence that starts at 'index' (RFC 3629, section 4), or 0 if none starts there.
+        private static int Utf8SequenceLength(byte[] bytes, int index)
+        {
+            var first = bytes[index];
+            if (first < 0x80)
+            {
+                return 1;
+            }
+
+            int length;
+            byte low = 0x80;
+            byte high = 0xBF;
+            if (first is >= 0xC2 and <= 0xDF)
+            {
+                length = 2;
+            }
+            else if (first is >= 0xE0 and <= 0xEF)
+            {
+                length = 3;
+                if (first == 0xE0)
+                {
+                    low = 0xA0;
+                }
+                else if (first == 0xED)
+                {
+                    high = 0x9F;
+                }
+            }
+            else if (first is >= 0xF0 and <= 0xF4)
+            {
+                length = 4;
+                if (first == 0xF0)
+                {
+                    low = 0x90;
+                }
+                else if (first == 0xF4)
+                {
+                    high = 0x8F;
+                }
+            }
+            else
+            {
+                return 0;
+            }
+
+            if (index + length > bytes.Length)
+            {
+                return 0;
+            }
+
+            if (bytes[index + 1] < low || bytes[index + 1] > high)
+            {
+                return 0;
+            }
+
+            for (var k = 2; k < length; k++)
+            {
+                if (bytes[index + k] is < 0x80 or > 0xBF)
+                {
+                    return 0;
+                }
+            }
+
+            return length;
         }
 
         /// <summary>
