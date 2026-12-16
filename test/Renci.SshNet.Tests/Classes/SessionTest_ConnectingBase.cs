@@ -31,6 +31,14 @@ namespace Renci.SshNet.Tests.Classes
         internal Mock<IClientAuthentication> ClientAuthenticationMock { get; private set; }
 
         private Mock<IKeyExchange> _keyExchangeMock;
+
+        internal Mock<IKeyExchange> KeyExchangeMock
+        {
+            get
+            {
+                return _keyExchangeMock;
+            }
+        }
         private IPEndPoint _serverEndPoint;
         private string[] _keyExchangeAlgorithms;
         private bool _authenticationStarted;

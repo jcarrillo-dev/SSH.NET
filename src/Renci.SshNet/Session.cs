@@ -590,6 +590,12 @@ namespace Renci.SshNet
         }
 
         /// <summary>
+        /// Gets or sets what the tests are told, on the thread that connects, when the connect fails and before it is decided
+        /// whether the failure is a cancellation: a test cancels the token there, once the failure was raised.
+        /// </summary>
+        internal Action ConnectFailingForTesting { get; set; }
+
+        /// <summary>
         /// Connects to the server.
         /// </summary>
         /// <exception cref="SocketException">Socket connection to the SSH server or proxy server could not be established, or an error occurred while resolving the hostname.</exception>
@@ -776,7 +782,7 @@ namespace Renci.SshNet
             // the socket: canceled just as the connect completes, Socket.ConnectAsync fails with a SocketException
             // (OperationAborted) instead of an OperationCanceledException (.NET 10 on Linux). Whatever fails once the token is
             // canceled, the connect was canceled: a caller that counts the failed connections must not count it.
-            catch (Exception ex) when ((Volatile.Read(ref isConnectCanceled) || cancellationToken.IsCancellationRequested) && ex is not OperationCanceledException)
+            catch (Exception ex) when (IsConnectCanceled() && ex is not OperationCanceledException)
             {
                 throw new OperationCanceledException("The connect operation was canceled.", ex, cancellationToken);
             }
@@ -784,6 +790,12 @@ namespace Renci.SshNet
             {
                 cancellationRegistration.Dispose();
                 _ = _connectLock.Release();
+            }
+
+            bool IsConnectCanceled()
+            {
+                ConnectFailingForTesting?.Invoke();
+                return Volatile.Read(ref isConnectCanceled) || cancellationToken.IsCancellationRequested;
             }
         }
 
