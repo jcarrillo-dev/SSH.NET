@@ -781,8 +781,10 @@ namespace Renci.SshNet
             // Before the registration (the connect of the socket and the protocol version exchange), the token is observed by
             // the socket: canceled just as the connect completes, Socket.ConnectAsync fails with a SocketException
             // (OperationAborted) instead of an OperationCanceledException (.NET 10 on Linux). Whatever fails once the token is
-            // canceled, the connect was canceled: a caller that counts the failed connections must not count it.
-            catch (Exception ex) when (IsConnectCanceled() && ex is not OperationCanceledException)
+            // canceled, the connect was canceled: a caller that counts the failed connections must not count it. Except a failure
+            // that the server or the protocol already decided (IsDecidedFailure): it is the result of the connect, also when the
+            // token is canceled at the same time.
+            catch (Exception ex) when (IsConnectCanceled() && ex is not OperationCanceledException && !IsDecidedFailure(ex))
             {
                 throw new OperationCanceledException("The connect operation was canceled.", ex, cancellationToken);
             }
@@ -797,6 +799,23 @@ namespace Renci.SshNet
                 ConnectFailingForTesting?.Invoke();
                 return Volatile.Read(ref isConnectCanceled) || cancellationToken.IsCancellationRequested;
             }
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether a failure of the connect is one that the server or the protocol decided, and not one
+        /// that closing the socket (what a cancellation does) can cause: the host key or the algorithms that the server offers
+        /// (<see cref="SshHostKeyException"/> and the other failures of the key exchange), its version, a message that does not
+        /// verify, the authentication that it rejects, or the SSH_MSG_DISCONNECT that it sends. A closed socket fails the waits
+        /// with a <see cref="SshConnectionException"/> without a reason or with <see cref="DisconnectReason.ConnectionLost"/>,
+        /// and with <see cref="SocketException"/> or <see cref="ObjectDisposedException"/>.
+        /// </summary>
+        /// <param name="ex">The failure.</param>
+        /// <returns><see langword="true"/> if the server or the protocol decided it.</returns>
+        internal static bool IsDecidedFailure(Exception ex)
+        {
+            return ex is SshAuthenticationException
+                or SshConnectionException { DisconnectDescription: not null }
+                or SshConnectionException { DisconnectReason: not (DisconnectReason.None or DisconnectReason.ConnectionLost) };
         }
 
         private async Task<SshIdentification> DoProtocolVersionExchange(
