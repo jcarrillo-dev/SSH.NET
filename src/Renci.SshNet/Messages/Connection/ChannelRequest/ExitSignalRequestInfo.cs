@@ -1,4 +1,6 @@
-﻿namespace Renci.SshNet.Messages.Connection
+﻿using Renci.SshNet.Common;
+
+namespace Renci.SshNet.Messages.Connection
 {
     /// <summary>
     /// Represents "exit-signal" type channel request information.
@@ -26,14 +28,16 @@
         }
 
         /// <summary>
-        /// Gets the name of the signal.
+        /// Gets the name of the signal, escaped and cut as a name of the protocol that the server sent
+        /// (<see cref="ServerText.Name(string)"/>): <see cref="SshCommand.ExitSignal"/> gives it to the application, which can put
+        /// it in a message.
         /// </summary>
         /// <value>
         /// The name of the signal.
         /// </value>
         public string SignalName
         {
-            get { return Ascii.GetString(_signalName, 0, _signalName.Length); }
+            get { return ServerText.Name(Ascii.GetString(_signalName, 0, _signalName.Length)); }
             private set { _signalName = Ascii.GetBytes(value); }
         }
 

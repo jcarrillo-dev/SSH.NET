@@ -634,6 +634,7 @@ namespace Renci.SshNet
                 _connectLock.Wait(CancellationToken.None);
             }
 
+            // Set by the callback of the token, which can run on another thread: written and read with Volatile.
             var isConnectCanceled = false;
             var cancellationRegistration = default(CancellationTokenRegistration);
 
@@ -664,7 +665,7 @@ namespace Renci.SshNet
                     // these waits.
                     cancellationRegistration = cancellationToken.Register(() =>
                         {
-                            isConnectCanceled = true;
+                            Volatile.Write(ref isConnectCanceled, true);
                             CancelConnect();
                         });
                 }
@@ -720,6 +721,14 @@ namespace Renci.SshNet
                 if (SessionId is null)
                 {
                     Disconnect();
+
+                    // The wait ended without an exception because the token closed the socket: the connect was canceled, it did
+                    // not succeed.
+                    if (Volatile.Read(ref isConnectCanceled))
+                    {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
+
                     return;
                 }
 
@@ -757,12 +766,17 @@ namespace Renci.SshNet
 
                 // The token may have been canceled after the last wait: the socket is then closed.
                 cancellationRegistration.Dispose();
-                if (isConnectCanceled)
+                if (Volatile.Read(ref isConnectCanceled))
                 {
                     throw new OperationCanceledException(cancellationToken);
                 }
             }
-            catch (Exception ex) when (isConnectCanceled && ex is not OperationCanceledException)
+
+            // Before the registration (the connect of the socket and the protocol version exchange), the token is observed by
+            // the socket: canceled just as the connect completes, Socket.ConnectAsync fails with a SocketException
+            // (OperationAborted) instead of an OperationCanceledException (.NET 10 on Linux). Whatever fails once the token is
+            // canceled, the connect was canceled: a caller that counts the failed connections must not count it.
+            catch (Exception ex) when ((Volatile.Read(ref isConnectCanceled) || cancellationToken.IsCancellationRequested) && ex is not OperationCanceledException)
             {
                 throw new OperationCanceledException("The connect operation was canceled.", ex, cancellationToken);
             }
