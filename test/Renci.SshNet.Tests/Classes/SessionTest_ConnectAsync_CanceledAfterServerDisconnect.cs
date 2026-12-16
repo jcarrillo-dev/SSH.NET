@@ -14,7 +14,9 @@ namespace Renci.SshNet.Tests.Classes
     /// <summary>
     /// The server closes the connection with an SSH_MSG_DISCONNECT while the client connects, and the token is canceled once that
     /// failure reached the thread that connects (<see cref="Session.ConnectFailingForTesting"/>): the connect fails with the
-    /// disconnect of the server, with its description as it came, not with an <see cref="OperationCanceledException"/>.
+    /// disconnect of the server, with its description as it came, not with an <see cref="OperationCanceledException"/>. The
+    /// server gives the reason of a lost connection, the one that closing the socket also gives: the description is what
+    /// tells that the server decided it.
     /// </summary>
     [TestClass]
     public class SessionTest_ConnectAsync_CanceledAfterServerDisconnect : SessionTest_ConnectingBase
@@ -23,7 +25,7 @@ namespace Renci.SshNet.Tests.Classes
 
         protected override void ActionBeforeKexInit()
         {
-            var disconnect = new DisconnectMessage(DisconnectReason.ByApplication, Description).GetPacket(8, null);
+            var disconnect = new DisconnectMessage(DisconnectReason.ConnectionLost, Description).GetPacket(8, null);
             _ = ServerSocket.Send(disconnect, 4, disconnect.Length - 4, SocketFlags.None);
             ServerOutboundPacketSequence++;
         }
@@ -36,7 +38,7 @@ namespace Renci.SshNet.Tests.Classes
 
             var exception = await Assert.ThrowsExactlyAsync<SshConnectionException>(() => Session.ConnectAsync(cancellationTokenSource.Token));
 
-            Assert.AreEqual(DisconnectReason.ByApplication, exception.DisconnectReason);
+            Assert.AreEqual(DisconnectReason.ConnectionLost, exception.DisconnectReason);
             Assert.AreEqual(Description, exception.DisconnectDescription);
             Assert.IsTrue(cancellationTokenSource.IsCancellationRequested);
             Assert.IsFalse(Session.IsConnected);
