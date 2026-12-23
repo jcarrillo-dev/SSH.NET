@@ -55,5 +55,29 @@ namespace Renci.SshNet.Tests.Classes.Common
 
             PinnedArrayPool.Return(rented);
         }
+
+        [TestMethod]
+        [DataRow(0)]
+        [DataRow(700)]
+        [DataRow(1024)]
+        public void ShrinkAndClear_MovesTheActiveBytesAndClearsTheOldArray(int activeLength)
+        {
+            var active = new byte[activeLength];
+            active.AsSpan().Fill((byte)'A');
+
+            var buffer = new System.Net.ArrayBuffer(8192);
+            var old = buffer.DangerousGetUnderlyingBuffer();
+            old.AsSpan().Fill((byte)'z');
+            active.CopyTo(old, 5000);
+            buffer.Commit(5000 + activeLength);
+            buffer.Discard(5000);
+
+            buffer.ShrinkAndClear(1024);
+
+            Assert.AreEqual(1024, buffer.Capacity);
+            CollectionAssert.AreEqual(active, buffer.ActiveSpan.ToArray());
+            Assert.AreEqual(1024 - activeLength, buffer.AvailableLength);
+            Assert.AreEqual(-1, old.AsSpan().IndexOfAnyExcept((byte)0), "The array that was replaced still holds data.");
+        }
     }
 }

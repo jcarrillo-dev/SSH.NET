@@ -1,7 +1,7 @@
 ﻿#pragma warning disable
 // Copied verbatim from https://github.com/dotnet/runtime/blob/591622c69134f9a790f902e364c7a6a5c572b12d/src/libraries/Common/src/System/Net/ArrayBuffer.cs
-// except for DiscardAndClear and EnsureAvailableSpaceAndClear, which are not in dotnet/runtime, and for where the arrays
-// come from: every buffer of this library that uses this struct holds channel or file data in the clear, so its arrays are
+// except for DiscardAndClear, EnsureAvailableSpaceAndClear and ShrinkAndClear, which are not in dotnet/runtime, and for where
+// the arrays come from: every buffer of this library that uses this struct holds channel or file data in the clear, so its arrays are
 // ones that the garbage collector does not move (PinnedArrayPool): created to stay with the buffer, or rented and returned
 // (cleared) when usePool is set, in place of ArrayPool<byte>.Shared.
 
@@ -145,6 +145,23 @@ namespace System.Net
             {
                 new Span<byte>(oldBytes, 0, oldAvailableStart).Clear();
             }
+        }
+
+        // Not in dotnet/runtime. Moves the active bytes, which must fit, to a new array of [capacity] bytes and clears the old
+        // one: for a buffer that is not pooled and lives long, after an unusual amount of data made it grow.
+        public void ShrinkAndClear(int capacity)
+        {
+            Debug.Assert(!_usePool && ActiveLength <= capacity && capacity < _bytes.Length);
+
+            byte[] oldBytes = _bytes;
+            int length = ActiveLength;
+
+            _bytes = PinnedArrayPool.Allocate(capacity);
+            Buffer.BlockCopy(oldBytes, _activeStart, _bytes, 0, length);
+            new Span<byte>(oldBytes).Clear();
+
+            _activeStart = 0;
+            _availableStart = length;
         }
 
         public void DiscardAll()

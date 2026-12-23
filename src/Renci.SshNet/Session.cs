@@ -55,6 +55,20 @@ namespace Renci.SshNet
         internal const int MaximumSshPacketSize = LocalChannelDataPacketSize + 3000;
 
         /// <summary>
+        /// Holds the maximum length of the packets that we receive in an authenticated session without compression: the
+        /// value of their "packet length" field.
+        /// </summary>
+        /// <value>
+        /// 262144 (256 KB).
+        /// </value>
+        /// <remarks>
+        /// It is the limit of OpenSSH (<c>PACKET_MAX_SIZE</c>), whose server sends packets larger than the channel data
+        /// that we accept: for each write to a terminal that has the echo turned off, it simulates the echo with an
+        /// <c>SSH_MSG_IGNORE</c> as long as what the terminal took.
+        /// </remarks>
+        private const int MaximumReceivedPacketLength = 256 * 1024;
+
+        /// <summary>
         /// Holds the initial local window size for the channels.
         /// </summary>
         /// <value>
@@ -1560,8 +1574,12 @@ namespace Renci.SshNet
 
             var packetLength = BinaryPrimitives.ReadInt32BigEndian(_receiveBuffer.ActiveReadOnlySpan);
 
+            // Until the user is authenticated (the host key may not have been checked yet), and with compression (a packet
+            // may expand to a message a thousand times larger), a packet is not larger than those of the channel data.
+            var maximumPacketLength = _isAuthenticated && _serverDecompression is null ? MaximumReceivedPacketLength : MaximumSshPacketSize - 4;
+
             // Test packet minimum and maximum boundaries
-            if (packetLength < Math.Max((byte)8, blockSize) - 4 || packetLength > MaximumSshPacketSize - 4)
+            if (packetLength < Math.Max((byte)8, blockSize) - 4 || packetLength > maximumPacketLength)
             {
                 throw new SshConnectionException(
                     string.Format(CultureInfo.CurrentCulture, "Bad packet length: {0}.", (uint)packetLength),
@@ -1726,11 +1744,18 @@ namespace Renci.SshNet
         /// only small packets followed. It must be called when the message has been fully processed, because the
         /// message references the buffer, and before the next call to <see cref="ReceiveMessage(Socket)"/>, which
         /// may move the bytes of the buffer.
+        /// The array that a packet larger than those of the channel data made the buffer grow to is not kept either: it is
+        /// replaced once what was received after the packet fits in one of the usual length.
         /// </remarks>
         private void ClearProcessedPacket()
         {
             _receiveBuffer.DangerousGetUnderlyingBuffer().AsSpan(_processedPacketOffset, _processedPacketLength).Clear();
             _processedPacketLength = 0;
+
+            if (_receiveBuffer.Capacity > 2 * LocalChannelDataPacketSize && _receiveBuffer.ActiveLength <= LocalChannelDataPacketSize)
+            {
+                _receiveBuffer.ShrinkAndClear(LocalChannelDataPacketSize);
+            }
         }
 
         private void TrySendDisconnect(DisconnectReason reasonCode, string message)
